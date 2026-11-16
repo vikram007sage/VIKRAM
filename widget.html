@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#174c3c">
+<meta name="robots" content="noindex">
+<title>VIKRAM · Now</title>
+<link rel="icon" href="icons/icon-192.png">
+<style>
+:root{--bg:#f4f0e7;--card:#fffdf7;--ink:#18211d;--mu:#687169;--line:#c9c6ba;--g:#174c3c;--mint:#dce9de;--o:#e36a35}
+@media(prefers-color-scheme:dark){:root{--bg:#111814;--card:#18221d;--ink:#e9e6dc;--mu:#9aa59c;--line:#2b3a32;--g:#7fc7a4;--mint:#1c2b24}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}body{background:var(--bg);color:var(--ink);font:16px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:10px;display:flex;flex-direction:column;gap:10px}
+a{color:inherit;text-decoration:none}.c{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px}
+.e{font:600 11px/1 ui-monospace,Menlo,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--o)}
+h1{font-size:22px;line-height:1.15;margin:6px 0 4px}.m{color:var(--mu);font-size:13px}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:center}.ring{flex:0 0 58px;height:58px;border-radius:50%;background:conic-gradient(var(--g) calc(var(--p)*1%),var(--mint) 0);display:grid;place-items:center}.ring b{background:var(--card);width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:15px}
+.bar{height:6px;border-radius:9px;background:var(--mint);margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;background:var(--o);width:calc(var(--p)*1%)}
+ul{list-style:none;margin:8px 0 0;padding:0}li{padding:7px 0;border-top:1px solid var(--line);font-size:15px;display:flex;gap:8px}li:first-child{border-top:0}li.on{color:var(--mu);text-decoration:line-through}li.late b{color:var(--o)}
+.nx{display:flex;gap:10px;font-size:14px;padding:3px 0}.nx span{font:600 12px ui-monospace,Menlo,monospace;color:var(--mu);min-width:44px}
+.f{margin-top:auto;text-align:center;font-size:11px;color:var(--mu)}
+</style>
+</head>
+<body>
+<div id="w"><div class="c"><div class="e">VIKRAM</div><h1>Loading…</h1></div></div>
+<div class="f" id="f"></div>
+<script src="js/config.js"></script>
+<script src="js/content.js"></script>
+<script>
+/* VIKRAM widget page: a tiny, read-only, always-current view of the day (?v=day, ?v=tasks or both).
+   It reads the same saved state as the app on this device. In a separate "web widget" app it has no local state,
+   so it can read the private data repo instead when opened once with #o=owner&r=repo&t=token (stored only in that app). */
+(function () {
+  var C = VK_CONTENT, q = new URLSearchParams(location.search), V = q.get('v') || 'both', KEY = 'vikram_state_v1', SK = 'vikram_sync_v1';
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var get = function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+  if (location.hash.indexOf('t=') > 0) { try { var h = new URLSearchParams(location.hash.slice(1)); localStorage.setItem(SK, JSON.stringify({ owner: h.get('o'), repo: h.get('r'), token: h.get('t') })); history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+  function now() { var p = new Intl.DateTimeFormat('en-CA', { timeZone: VK_CONFIG.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()), g = function (t) { return p.find(function (x) { return x.type === t; }).value; }; var hh = g('hour') === '24' ? '00' : g('hour'); return { date: g('year') + '-' + g('month') + '-' + g('day'), mins: +hh * 60 + +g('minute'), hm: hh + ':' + g('minute') }; }
+  var REMOTE = null, RT = 0, src = 'this device';
+  function draw(S) {
+    var el = document.getElementById('w'), n = now();
+    if (!S) { el.innerHTML = '<a class="c" href="./#today"><div class="e">VIKRAM</div><h1>Open VIKRAM once</h1><div class="m">This page shows your day after the app has been opened on this device.</div></a>'; return; }
+    ['settings', 'days', 'my', 'tasks', 'taskDue'].forEach(function (k) { S[k] = S[k] || {}; }); C.setPlan(S.settings.seasonPlan);
+    var w = C.widgetText(S, n.date, n.mins), v = w.view, c = v.cur, html = '';
+    if (V !== 'tasks') html += '<a class="c" href="./#today"><div class="top"><div><div class="e">' + (c ? (c.k === 'sleep' ? 'Sleep' : 'Now · until ' + c.e) : 'VIKRAM') + '</div><h1>' + esc(c ? c.t : 'Free') + '</h1><div class="m">' + (c ? c.left + ' min left' : '') + '</div></div><div class="ring" style="--p:' + v.score + '"><b>' + v.score + '</b></div></div>'
+      + (c && c.k !== 'sleep' ? '<div class="bar" style="--p:' + Math.max(0, Math.min(100, Math.round(100 * (1 - c.left / Math.max(1, ((C.tm(c.e) - C.tm(c.s) + 1440) % 1440) || 1440))))) + '"><i></i></div>' : '')
+      + '<div style="margin-top:10px">' + v.upcoming.map(function (b) { return '<div class="nx"><span>' + b.s + '</span>' + esc(b.t) + '</div>'; }).join('') + '</div><div class="m" style="margin-top:6px">' + v.done + '/' + v.total + ' habits done · ' + esc(v.type.split(' (')[0]) + '</div></a>';
+    if (V !== 'day') { var rows = v.pledge.map(function (x) { return '<li class="' + (x.on ? 'on' : '') + '">' + (x.on ? '✓' : '○') + ' ' + esc(x.t) + '</li>'; }).concat(v.tasks.map(function (t) { return '<li class="' + (t.late ? 'late' : '') + '">○ <span>' + (t.late ? '<b>overdue</b> ' : '') + esc(t.t) + '</span></li>'; }));
+      var hl = v.items.filter(function (x) { return !x.on; });
+      html += '<a class="c" href="./#today"><div class="e">' + esc(w.tasks.title) + '</div><ul>' + (rows.join('') || '<li>Nothing due. Do a timed set.</li>') + '</ul>' + (hl.length ? '<div class="m" style="margin-top:8px">Habits left: ' + esc(hl.slice(0, 4).map(function (x) { return x.t; }).join(' · ')) + (hl.length > 4 ? ' +' + (hl.length - 4) : '') + '</div>' : '<div class="m" style="margin-top:8px">All habits done ✓</div>') + '</a>'; }
+    el.innerHTML = html; document.getElementById('f').textContent = 'VIKRAM · ' + n.hm + ' · from ' + src + ' · tap to open';
+  }
+  function tick() {
+    var S = get(KEY), cfg = get(SK);
+    if (S) { src = 'this device'; return draw(S); }
+    if (!cfg || !cfg.token) return draw(null);
+    if (REMOTE && Date.now() - RT < 5 * 60000) return draw(REMOTE);
+    fetch('https://api.github.com/repos/' + encodeURIComponent(cfg.owner) + '/' + encodeURIComponent(cfg.repo) + '/contents/' + VK_CONFIG.dataPath + '?t=' + Date.now(), { headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github.raw' }, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; }).then(function (j) { if (j) { REMOTE = j; RT = Date.now(); src = 'sync'; } draw(REMOTE); }).catch(function () { draw(REMOTE); });
+  }
+  tick(); setInterval(tick, 60000); document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') tick(); });
+})();
+</script>
+</body>
+</html>

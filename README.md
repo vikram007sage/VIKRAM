@@ -18,3 +18,11 @@ Open `index.html` on the laptop to use it offline right away. See `SETUP.md` to 
 
 Rebuilding generated content: `python3 tools/build_note.py` (notes), `python3 tools/build_library.py <raw_dir>` (history library; raw texts from Project Gutenberg and Wikisource), `python3 tools/build_chess.py <lichess_puzzles.csv>` (puzzles from the CC0 Lichess database).
 Stories: card text in `stories/<id>.js`; images via `tools/stories/commons_search.py` + `fetch_images.py` (Wikimedia Commons, licences recorded in `js/story_img.js`); Wikipedia links checked with `tools/stories/check_wiki_links.py`. Map outlines: Natural Earth (public domain) in `js/land.js`.
+
+
+## v2.0.0 (16 Nov 2026): runs forever, nothing hardcoded
+- **No start gate.** Today shows the full layout from any date. The roadmap, streak and reminders begin on 1 Dec 2026 (`C.START`); after Day 1 the app carries on ("Beyond Day 1", weekly targets, seasons).
+- **Schedule editor** (More → Schedule, `js/schedule.js`): wake-up, bedtime, every block, reminders, add/remove, today-only or always. One resolver (`C.blocksOf`) feeds Today, proofs, calendar file, widgets and `push/send.js`; smart nudges shift with the wake-up time.
+- **Learn** is a bottom tab. **Feed** is a full-screen swipe feed (reels behaviour, Inshorts layout).
+- **Phone widgets** (`js/widget.js`, `widget.html`): pinned silent "Day" and "Tasks" notifications refreshed by the server at every block start, a widget page, and Now/Tasks app shortcuts. (Web apps cannot create true home-screen widgets.)
+- **Self-care:** System health check every 3 days, weekly snapshots in the data repo (`snapshots/`), self-setting weekly targets, class days for every year.

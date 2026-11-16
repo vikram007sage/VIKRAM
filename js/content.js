@@ -56,8 +56,9 @@ var VK_CONTENT = (function () {
     const d = new Date(dateStr + 'T00:00:00');
     const wd = d.getDay();
     if (wd === 0) return 'sunday';
-    const semesterJanApr = dateStr >= '2027-01-04' && dateStr <= '2027-04-30';
-    const semesterAugNov = dateStr >= '2027-07-20' && dateStr <= '2027-11-30';
+    const md = dateStr.slice(5), sem = dateStr >= '2027-01-04'; // every year, not only 2027
+    const semesterJanApr = sem && md >= '01-04' && md <= '04-30';
+    const semesterAugNov = sem && md >= '07-20' && md <= '11-30';
     if ((semesterJanApr || semesterAugNov) && wd >= 1 && wd <= 5) return 'class';
     return 'study';
   }
@@ -345,11 +346,74 @@ var VK_CONTENT = (function () {
   ];
   SEASONS[0].types = [...new Set(SEASONS[0].types)];
   let PLAN = [{ id: 'placement', from: '2000-01-01' }];
+  // ---------- shared day engine: the app, the server nudger and the phone widget all read a day the same way ----------
+  const START = '2026-12-01'; // the plan (roadmap, streak, reminders) begins here; the app itself works from any day and never ends
+  const tm = x => { const p = String(x).split(':').map(Number); return (p[0] || 0) * 60 + (p[1] || 0); };
+  const hm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+  const HB = {}; HABITS.forEach(h => HB[h.id] = h);
+  const plus = (ds, n) => { const d = new Date(ds + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const eng = {
+    START, tm, hm,
+    live: (h, ds) => !!h && h.start <= (ds < START ? START : ds),
+    habit(S, id) { if (HB[id]) return HB[id]; const m = S && S.my && S.my.habits && S.my.habits[id]; return m ? { id, t: m.t, min: m.t, start: '2000-01-01', cat: 'my' } : undefined; },
+    dayTypeOf(st, ds) { const o = st && st.dayType && st.dayType[ds], v = o && o.v; return v && SCHEDULES[v] ? v : api.defaultDayType(ds); },
+    blocksOf(st, ds) { const d = st && st.dayBlocks && st.dayBlocks[ds]; if (d && d.list && d.list.length) return d.list; const t = eng.dayTypeOf(st, ds), e = st && st.blocks && st.blocks[t]; return e && e.list && e.list.length ? e.list : SCHEDULES[t].blocks; },
+    wakeOf(blocks) { const sl = blocks.find(b => b.k === 'sleep'); return tm(sl ? sl.e : blocks[0].s); },
+    bedOf(blocks) { const sl = blocks.find(b => b.k === 'sleep'); return sl ? tm(sl.s) : null; },
+    label(S, id, ds, min) { const h = eng.habit(S, id); if (!h) return id; const B = eng.blocksOf(S.settings, ds);
+      if (id === 'wake5') return 'Up by ' + hm(eng.wakeOf(B) + (min ? 30 : 0));
+      if (id === 'sleep9' && eng.bedOf(B) != null) return 'In bed by ' + hm(eng.bedOf(B) + (min ? 30 : 0));
+      return min ? h.min : h.t; },
+    myList(S, kind, ds) { const sid = api.seasonAt(ds).id, o = (S.my && S.my[kind]) || {}; return Object.keys(o).filter(k => o[k].v && o[k].season === sid).sort((a, b) => o[a].ts - o[b].ts); },
+    hidden(S, ds, id) { const o = S.my && S.my.off && S.my.off[api.seasonAt(ds).id + ':' + id]; return !!(o && o.v); },
+    minimumMode(S, ds) { const d = S.days && S.days[ds]; return !!(d && d.minimum && d.minimum.v) || !!(S.comeback && S.comeback.active && ds >= (S.comeback.since || ds)); },
+    activeItems(S, ds) {
+      const set = []; eng.blocksOf(S.settings, ds).forEach(b => (b.items || []).forEach(id => { const h = eng.habit(S, id); if (h && eng.live(h, ds) && !set.includes(id) && !eng.hidden(S, ds, id)) set.push(id); }));
+      if (eng.minimumMode(S, ds)) { const core = ['yoga', 'deep1', 'reading'].filter(id => set.includes(id)); return core.length === 3 ? core : set.slice(0, 3); }
+      return set.concat(eng.myList(S, 'habits', ds).filter(id => !set.includes(id)));
+    },
+    isOn: (S, ds, id) => !!(S.days && S.days[ds] && S.days[ds].items && S.days[ds].items[id] && S.days[ds].items[id].v),
+    score(S, ds) { if (!S.days || !S.days[ds]) return 0; const it = eng.activeItems(S, ds); return it.length ? Math.round(100 * it.filter(id => eng.isOn(S, ds, id)).length / it.length) : 0; },
+    taskDue(S, t) { const o = S.taskDue && S.taskDue[t.id]; return (o && o.date) || t.due; },
+    taskDone: (S, t) => !!(S.tasks && S.tasks[t.id] && S.tasks[t.id].done),
+    planOver: ds => ds > plus(DAY1, 45), // the dated roadmap is finished; only your own goals and the weekly targets remain
+    tasksFor(S, ds) {
+      const mm = eng.minimumMode(S, ds), mine = eng.myList(S, 'tasks', ds).map(id => ({ id, t: S.my.tasks[id].t, due: ds, my: 1 })).filter(t => !eng.taskDone(S, t));
+      if (api.seasonAt(ds).id !== 'placement' || eng.planOver(ds)) return mine.slice(0, mm ? 1 : 5);
+      return mine.concat(TASKS.filter(t => !eng.taskDone(S, t) && eng.taskDue(S, t) <= plus(ds, 3)).sort((a, b) => eng.taskDue(S, a) < eng.taskDue(S, b) ? -1 : 1).slice(0, mm ? 1 : 4));
+    },
+    currentBlock(blocks, m) {
+      for (let i = 0; i < blocks.length; i++) { const b = blocks[i], s = tm(b.s), e = tm(b.e); const inB = e > s ? m >= s && m < e : (m >= s || m < e); if (inB) { const left = e > s ? e - m : (m >= s ? 1440 - m + e : e - m); return Object.assign({}, b, { left, next: blocks[(i + 1) % blocks.length] }); } }
+      return null;
+    },
+    phaseAt(ds) { if (ds < START) return { id: 'p0', n: 'Warm-up', s: ds, e: plus(START, -1), g: 'The plan, the streak and the reminders start on 1 December. Until then: set your schedule, try a day, tick what you can.' };
+      return PHASES.find(p => ds >= p.s && ds <= p.e) || { id: 'p9', n: 'Beyond Day 1', s: ds, e: ds, g: 'The placement roadmap is complete. VIKRAM keeps running: your schedule, habits, weekly targets, feed and Gita. Pick the next season in More when life changes.' }; },
+    // everything a glanceable surface needs (widget page, pinned notifications)
+    dayView(S, ds, mins) {
+      const blocks = eng.blocksOf(S.settings, ds), cur = eng.currentBlock(blocks, mins), ids = eng.activeItems(S, ds), mm = eng.minimumMode(S, ds);
+      const items = ids.map(id => ({ id, t: eng.label(S, id, ds, mm), on: eng.isOn(S, ds, id) }));
+      const pl = S.days && S.days[ds] && S.days[ds].pledge, pledge = pl && pl.items ? pl.items.map(x => ({ t: x.t, on: !!x.done })) : [];
+      const tasks = eng.tasksFor(S, ds).map(t => ({ t: (t.m ? t.m + ' · ' : '') + t.t, late: !t.my && eng.taskDue(S, t) < ds }));
+      const upcoming = blocks.filter(b => tm(b.s) > mins && b.k !== 'sleep').slice(0, 3);
+      return { ds, blocks, cur, upcoming, items, done: items.filter(x => x.on).length, total: items.length, score: eng.score(S, ds), pledge, tasks, type: SCHEDULES[eng.dayTypeOf(S.settings, ds)].name };
+    }
+  };
+  // text for the two phone widgets (pinned notifications and widget.html); the server and the app build it the same way
+  eng.widgetText = function (S, ds, mins) {
+    const v = eng.dayView(S, ds, mins), c = v.cur, nx = v.upcoming;
+    const title = !c ? 'VIKRAM' : c.k === 'sleep' ? 'Sleep · up at ' + c.e : 'Now · ' + c.t + ' · until ' + c.e;
+    const body = (nx.length ? 'Next ' + nx.slice(0, 2).map(b => b.s + ' ' + b.t).join(' · ') : 'Last block of the day') + '\n' + v.done + '/' + v.total + ' done today · score ' + v.score;
+    const tick = c ? (c.items || []).filter(id => v.items.some(x => x.id === id && !x.on)) : [];
+    const left = v.pledge.filter(x => !x.on).map(x => x.t).concat(v.tasks.map(t => (t.late ? 'Overdue: ' : '') + t.t)), hl = v.items.filter(x => !x.on).map(x => x.t);
+    const tb = left.slice(0, 5).map(t => '○ ' + t).concat(hl.length ? ['Habits left (' + hl.length + '): ' + hl.slice(0, 3).join(', ') + (hl.length > 3 ? '…' : '')] : ['All habits done ✓']).join('\n');
+    return { day: { title, body, tick }, tasks: { title: left.length ? left.length + ' to do today' : 'Tasks clear ✓', body: tb }, view: v };
+  };
   const api = { DAY1, SCHEDULES, HABITS, HOBBY_PLAN, MODULES, PHASES, TASKS, BOOKS, FEED, LEVELS, NAG, SEASONS,
     setPlan(p) { const l = ((p && p.list) || []).filter(x => x && SEASONS.some(s => s.id === x.id) && /^\d{4}-\d\d-\d\d$/.test(x.from)); PLAN = [{ id: 'placement', from: '2000-01-01' }].concat(l).sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0); },
     plan: () => PLAN.slice(1),
     seasonAt(ds) { let cur = PLAN[0]; PLAN.forEach(x => { if (x.from <= ds) cur = x; }); return SEASONS.find(s => s.id === cur.id); },
     defaultDayType(ds) { return api.seasonAt(ds).type(ds); } };
+  Object.assign(api, eng);
   return api;
 })();
 if (typeof module !== 'undefined') module.exports = VK_CONTENT;

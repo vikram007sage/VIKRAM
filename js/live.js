@@ -46,6 +46,7 @@
     if (it.k === 'gita') return { h: 'From the Gita.', html: `<div class="feedcard k-gita lv"><div class="eyebrow">Bhagavad Gita · ${it.c}.${it.v}</div><h2 class="quote">${esc(it.t)}</h2><button class="btn sm" data-act="g-open" data-c="${it.c}" data-v="${it.v}" data-one="1">Open with meaning</button></div>` };
   };
   const take = k => { const q = { wiki: C.wq, fr: C.fq, en: C.eq, gita: C.gq }[k], it = q.shift(); if (!it) return null; if (k === 'fr') { it.k = 'fr'; C.seen['f:' + it.id] = 1; } else if (k === 'en') { it.k = 'en'; C.seen['e:' + it.w] = 1; } else if (k === 'gita') it.k = 'gita'; else if (it.k === 'news') C.seen['n:' + it.x.slice(0, 40)] = 1; else C.seen[(it.k === 'otd' ? 'o:' + it.y : 'w:') + it.title] = 1; keep(); return it; };
+  X.liveTake = function (kind) { if (!K) return null; const it = take(kind); setTimeout(refill, 50); if (it) bump('feed'); return it; };
   X.feedCard = function (n) {
     if (!K) return null; const kind = [null, 'wiki', null, 'gita', 'fr', 'en', 'wiki', null][n % 8];
     if (cur && cur.n === n) return cur.it ? cardHtml(cur.it) : null;

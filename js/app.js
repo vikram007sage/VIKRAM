@@ -52,41 +52,26 @@
   }
 
   // ================= day model =================
-  const habitBase = Object.fromEntries(C.HABITS.map(h => [h.id, h]));
-  const habitById = new Proxy(habitBase, { get(t, id) { if (t[id]) return t[id]; const m = S.my && S.my.habits && S.my.habits[id]; return m ? { id, t: m.t, min: m.t, start: '2000-01-01', cat: 'my' } : undefined; } });
-  const myList = (kind, ds) => { const sid = C.seasonAt(ds).id, o = (S.my && S.my[kind]) || {}; return Object.keys(o).filter(k => o[k].v && o[k].season === sid).sort((a, b) => o[a].ts - o[b].ts); };
-  const hidden = (ds, id) => { const o = S.my && S.my.off && S.my.off[C.seasonAt(ds).id + ':' + id]; return !!(o && o.v); };
+  // (the day engine lives in content.js so the app, the server nudger and the phone widget agree)
+  const habitById = new Proxy({}, { get(t, id) { return typeof id === 'string' ? C.habit(S, id) : undefined; } });
+  const live = (id, ds) => C.live(habitById[id], ds);
+  const myList = (kind, ds) => C.myList(S, kind, ds);
+  const hidden = (ds, id) => C.hidden(S, ds, id);
   function day(ds) { S.days[ds] = S.days[ds] || { items: {} }; S.days[ds].items = S.days[ds].items || {}; return S.days[ds]; }
-  function dayType(ds) { const o = S.settings.dayType && S.settings.dayType[ds]; return (o && o.v) || C.defaultDayType(ds); }
-  function blocksFor(ds) {
-    const t = dayType(ds), edit = S.settings.blocks && S.settings.blocks[t];
-    return (edit && edit.list) || C.SCHEDULES[t].blocks;
-  }
+  function dayType(ds) { return C.dayTypeOf(S.settings, ds); }
+  function blocksFor(ds) { return C.blocksOf(S.settings, ds); }
   const isOn = (d, id) => !!(d.items[id] && d.items[id].v);
-  function activeItems(ds) {
-    const set = []; blocksFor(ds).forEach(b => (b.items || []).forEach(id => { const h = habitById[id]; if (h && h.start <= ds && !set.includes(id) && !hidden(ds, id)) set.push(id); }));
-    if (minimumMode(ds)) return C.seasonAt(ds).id === 'placement' ? ['yoga', 'deep1', 'reading'].filter(id => habitById[id].start <= ds) : set.slice(0, 3);
-    return set.concat(myList('habits', ds));
-  }
-  function minimumMode(ds) { const d = S.days[ds]; return !!(d && d.minimum && d.minimum.v) || (S.comeback.active && ds >= (S.comeback.since || ds)); }
-  function taskDue(t) { const o = S.taskDue[t.id]; return (o && o.date) || t.due; }
-  const taskDone = t => !!(S.tasks[t.id] && S.tasks[t.id].done);
-  function tasksForToday(ds) {
-    const mine = myList('tasks', ds).map(id => ({ id, t: S.my.tasks[id].t, due: ds, my: 1 })).filter(t => !taskDone(t));
-    if (C.seasonAt(ds).id !== 'placement') return mine.slice(0, minimumMode(ds) ? 1 : 5);
-    return mine.concat(C.TASKS.filter(t => !taskDone(t) && taskDue(t) <= addDays(ds, 3)).sort((a, b) => taskDue(a) < taskDue(b) ? -1 : 1).slice(0, minimumMode(ds) ? 1 : 4));
-  }
-  function score(ds) {
-    const d = S.days[ds]; if (!d) return 0;
-    const items = activeItems(ds); if (!items.length) return 0;
-    const done = items.filter(id => isOn(d, id)).length;
-    return Math.round(100 * done / items.length);
-  }
+  function activeItems(ds) { return C.activeItems(S, ds); }
+  function minimumMode(ds) { return C.minimumMode(S, ds); }
+  function taskDue(t) { return C.taskDue(S, t); }
+  const taskDone = t => C.taskDone(S, t);
+  function tasksForToday(ds) { return C.tasksFor(S, ds); }
+  function score(ds) { return C.score(S, ds); }
   const touched = ds => { const d = S.days[ds]; return !!(d && Object.values(d.items || {}).some(x => x.v)); };
 
   // streak with freezes (1 earned per 7 good days, max 3)
   function streakInfo(today) {
-    let start = '2026-12-01'; if (today < start) return { streak: 0, freezes: 0, best: 0 };
+    let start = C.START; if (today < start) return { streak: 0, freezes: 0, best: 0 };
     let streak = 0, best = 0, freezes = 0, good = 0;
     for (let ds = start; ds < today; ds = addDays(ds, 1)) {
       if (score(ds) >= 60 || (minimumMode(ds) && score(ds) >= 67)) { streak++; good++; if (good % 7 === 0) freezes = Math.min(3, freezes + 1); }
@@ -133,7 +118,7 @@
     }
   }
   function reschedule(today) {
-    const overdue = C.seasonAt(today).id !== 'placement' ? [] : C.TASKS.filter(t => !taskDone(t) && taskDue(t) < today);
+    const overdue = C.seasonAt(today).id !== 'placement' || C.planOver(today) ? [] : C.TASKS.filter(t => !taskDone(t) && taskDue(t) < today);
     overdue.forEach((t, i) => { S.taskDue[t.id] = { date: addDays(today, 1 + Math.floor(i * 7 / Math.max(overdue.length, 1))), ts: ts() }; });
     if (overdue.length) S.comeback.moved = overdue.length;
   }
@@ -142,18 +127,23 @@
   let TAB = location.hash.replace('#', '') || 'today';
   const EXT = window.VK_EXT || { views: {}, binds: {}, acts: {}, tabs: [] };
   const tabs = ['today', 'prep', 'feed', 'life', 'more', 'outreach', 'learn', 'review', 'resources'].concat(EXT.tabs);
-  function go(t) { TAB = tabs.includes(t) ? t : 'today'; try { history.replaceState(null, '', location.pathname + location.search + '#' + TAB); } catch (e) { } render(); window.scrollTo(0, 0); }
-  window.addEventListener('hashchange', () => { const t = location.hash.replace('#', ''); if (t !== TAB && tabs.includes(t)) { TAB = t; render(); } });
+  let FRESH = true;
+  function go(t) { FRESH = true; TAB = tabs.includes(t) ? t : 'today'; try { history.replaceState(null, '', location.pathname + location.search + '#' + TAB); } catch (e) { } render(); window.scrollTo(0, 0); }
+  window.addEventListener('hashchange', () => { const t = location.hash.replace('#', ''); if (t !== TAB && tabs.includes(t)) { TAB = t; FRESH = true; render(); } });
   function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600); }
 
   function render() {
     C.setPlan(S.settings.seasonPlan);
+    document.body.classList.toggle('reelmode', TAB === 'feed');
+    if (TAB === 'feed' && !FRESH && $('#reels')) { Reels.meta(); dot(); return; } // background re-renders (sync, clock) must not reset the reel you are on
+    FRESH = false;
     $$('.tabbar button, .toptabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === TAB));
     const v = $('#view');
     let html = ({ today: viewToday, prep: viewPrep, feed: viewFeed, life: viewLife, more: viewMore, outreach: viewOutreach, learn: viewLearn, review: viewReview, resources: viewResources }[TAB] || EXT.views[TAB] || viewToday)();
     if (TAB === 'today' && EXT.todayCard) { const i = html.indexOf('</section>') + 10; html = html.slice(0, i) + EXT.todayCard() + html.slice(i); }
     v.innerHTML = html;
     bind[TAB] ? bind[TAB]() : EXT.binds[TAB] && EXT.binds[TAB]();
+    (EXT.after || []).forEach(f => { try { f(TAB); } catch (e) { } });
     $('#syncDot').className = 'syncdot ' + Sync.status;
   }
 
@@ -162,13 +152,11 @@
     const n = nowIST(), ds = n.date;
     const p = S.profile || {};
     const d1 = diffDays(ds, C.DAY1);
-    if (ds < '2026-12-01') {
-      return `<section class="hero"><div class="eyebrow">VIKRAM · ${fmtDL(ds)}</div><h1>Exams first,<br>${esc(p.name || 'Aryan')}.</h1><p>Vikram switches on <b>1 December 2026</b>. Until then: ace your end-sems, sleep well. That's the whole plan.</p><div class="meta"><span class="pill"><span class="dot"></span>${diffDays(ds, '2026-12-01')} days to day one</span><span class="pill">${d1} days to Day 1 placements</span></div></section>
-      <div class="card"><h3>Before 1 Dec (5 minutes, once)</h3><ol class="plain"><li>Install Vikram on your phone (More → Install).</li><li>Turn on sync + notifications (More).</li><li>Import the calendar alarms (More → Calendar).</li><li>Move Instagram off your home screen; put Vikram in its place.</li></ol><a class="btn" href="?date=2026-12-01#today">Preview 1 December →</a></div>`;
-    }
     checkComeback(ds);
     if (!SIM) { const d0 = day(ds); if (!d0.firstSeen) { d0.firstSeen = { v: n.mins, ts: 2e13 - Date.now() }; save(); } }
     autoVerify(ds);
+    const warm = ds < C.START ? `<div class="comeback warm"><b>Warm-up · ${diffDays(ds, C.START)} day${diffDays(ds, C.START) === 1 ? '' : 's'} to go.</b> Everything works from today. The roadmap, the streak and the reminders switch on by themselves on <b>1 December</b>; ticks before that are practice.</div>` : '';
+    const over = C.planOver(ds) && C.seasonAt(ds).id === 'placement' ? `<button class="card nextcard gcont" data-act="go-seasons"><span><b>The placement plan is complete.</b><small>VIKRAM keeps running. Pick your next season: job, travel or exam prep</small></span><span class="go">▶</span></button>` : '';
     const prev = SIM ? `<div class="comeback"><b>Preview mode</b> (${fmtD(ds)}${SIMTIME ? ' ' + SIMTIME : ''}). Nothing you tick here is saved. <a href="./#today">Exit preview</a></div>` : '';
     const blocks = blocksFor(ds), cur = currentBlock(blocks, n.mins), dd = day(ds);
     const sc = score(ds), st = streakInfo(ds), X = xp(), mm = minimumMode(ds), items = activeItems(ds);
@@ -178,33 +166,31 @@
     return `
     <section class="hero small"><div class="eyebrow">${fmtDL(ds)} · ${esc(C.SCHEDULES[dayType(ds)].name)}</div>
       <h1>${greet(n.mins)}, ${esc(p.name || 'Aryan')}.</h1>
-      <div class="meta"><span class="pill"><span class="dot"></span>${d1} days to Day 1</span><span class="pill">Lv · ${X.level} · ${X.x} XP</span><span class="pill">🔥 ${st.streak} day streak${st.freezes ? ` · ❄ ${st.freezes}` : ''}</span><span class="pill">✓ ${focusMins(ds)}/${targetMins(ds)} verified min</span></div></section>
-    ${prev}${cb}
+      <div class="meta"><span class="pill"><span class="dot"></span>${d1 >= 0 ? d1 + ' days to Day 1' : 'Day ' + (diffDays(C.START, ds) + 1) + ' of VIKRAM'}</span><span class="pill">Lv · ${X.level} · ${X.x} XP</span><span class="pill">🔥 ${st.streak} day streak${st.freezes ? ` · ❄ ${st.freezes}` : ''}</span><span class="pill">✓ ${focusMins(ds)}/${targetMins(ds)} verified min</span></div></section>
+    ${prev}${warm}${over}${cb}
     <div class="nowcard"><div>${cur ? `<div class="eyebrow">Now · until ${cur.e}</div><h2>${esc(cur.t)}</h2><div class="muted small">${cur.left} min left · next: ${esc(cur.next ? cur.next.s + ' ' + cur.next.t : 'sleep')}</div>` : '<h2>Sleep</h2>'}</div>
       <div class="ring" style="--p:${sc}"><span>${sc}</span><small>today</small></div></div>
 
     ${pledgeCard(ds, n)}
     <button class="urge" data-act="urge">Urge to scroll? <b>Beat it →</b><small>${(dd.urges && dd.urges.n) || 0} beaten today</small></button>
     <div class="row-between"><h3 class="h">Today's checklist</h3><label class="switch"><input type="checkbox" data-act="minimum" ${mm ? 'checked' : ''} ${S.comeback.active ? 'disabled' : ''}> Minimum day</label></div>
-    <div class="card list">${items.map(id => { const h = habitById[id]; const on = isOn(dd, id); const txt = id === 'hobby' && hobby ? hobby.t : (mm ? h.min : h.t); const V = VERIFY[id], ver = verified(ds, id), lock = strict() && V && !on;
-      const badge = on ? (ver ? '<span class="vb">✓ verified</span>' : (V ? '<span class="vb self">self-reported</span>' : '')) : (V ? `<span class="vb need">proof: ${esc(V.how)}</span>` : '');
+    <div class="card list">${items.map(id => { const h = habitById[id]; const on = isOn(dd, id); const txt = id === 'hobby' && hobby && !mm ? hobby.t : C.label(S, id, ds, mm); const V = VERIFY[id], ver = verified(ds, id), lock = strict() && ds >= C.START && V && !on; const how = V && (typeof V.how === 'function' ? V.how(ds) : V.how);
+      const badge = on ? (ver ? '<span class="vb">✓ verified</span>' : (V ? '<span class="vb self">self-reported</span>' : '')) : (V ? `<span class="vb need">proof: ${esc(how)}</span>` : '');
       const go = lock && V.act ? `<button class="btn sm ghost" data-act="${V.act}" ${V.kind ? `data-kind="${V.kind}"` : ''} ${V.k ? `data-k="${V.k}"` : ''} ${V.to ? `data-to="${V.to}"` : ''}>${V.act === 'focus' ? '▶ timer' : 'open'}</button>` : '';
-      return `<label class="item ${on ? 'done' : ''} ${lock ? 'locked' : ''}"><input type="checkbox" data-habit="${id}" ${on ? 'checked' : ''} ${lock || (on && ver) ? 'disabled' : ''}><span>${esc(txt)}<small>${esc(mm ? '' : 'min: ' + h.min)}</small>${badge}</span>${go}</label>`; }).join('')}</div>
-    <h3 class="h">Placement tasks</h3>
-    <div class="card list">${tasks.length ? tasks.map(t => taskRow(t, ds)).join('') : '<p class="muted">Nothing due in the next 3 days. Do a timed set or a math sprint.</p>'}</div>
+      return `<label class="item ${on ? 'done' : ''} ${lock ? 'locked' : ''}"><input type="checkbox" data-habit="${id}" ${on ? 'checked' : ''} ${lock || (on && ver) ? 'disabled' : ''}><span>${esc(txt)}<small>${esc(mm ? '' : 'min: ' + C.label(S, id, ds, true))}</small>${badge}</span>${go}</label>`; }).join('')}</div>
+    <h3 class="h">${C.seasonAt(ds).id === 'placement' && !C.planOver(ds) ? 'Placement tasks' : 'Your goals'}</h3>
+    <div class="card list">${tasks.length ? tasks.map(t => taskRow(t, ds)).join('') : `<p class="muted">${ds < C.START ? 'The roadmap starts on 1 December. First task: ' + esc(C.TASKS[0].t) + '.' : 'Nothing due in the next 3 days. Do a timed set or a math sprint.'}</p>`}</div>
+    ${weekCard(ds)}
     ${Out.windowOpen(ds) ? `<div class="drills"><button class="btn" data-act="go" data-to="outreach">Outreach · ${Out.sentOn(ds)}/${VK_OUTREACH.QUOTA} sent · ${Out.due(ds).length} follow-up${Out.due(ds).length === 1 ? '' : 's'} due</button></div>` : ''}
     ${Learn.today(ds)}
     <div class="drills"><button class="btn" data-act="cards">Flashcards · ${Cards.due(ds).length} due</button><button class="btn ghost" data-act="quiz" data-mode="quick">Quick 5</button><button class="btn ghost" data-act="mathgo">Math sprint</button></div>
-    <h3 class="h">Timeline</h3>
+    <div class="row-between"><h3 class="h">Timeline</h3><button class="btn sm ghost" data-act="go-tab" data-k="schedule">✎ Change schedule</button></div>
     <div class="timeline">${blocks.map(b => { const isCur = cur && cur.s === b.s; const past = !isCur && toMin(b.e) <= n.mins && toMin(b.e) > toMin(b.s); return `<div class="blk k-${b.k} ${isCur ? 'cur' : ''} ${past ? 'past' : ''}"><span class="tm">${b.s}</span><span class="bt">${esc(b.t)}</span></div>`; }).join('')}</div>
     <h3 class="h">Evening journal</h3>
     <div class="card"><textarea id="journal" rows="3" placeholder="Win · lesson · tomorrow's first task">${esc((dd.journal && dd.journal.text) || '')}</textarea><div class="row-between"><small class="muted">Saved as you type</small><button class="btn sm" data-act="mathgo">2-min math sprint</button></div></div>`;
   }
   function greet(m) { return m < 720 ? 'Good morning' : m < 1020 ? 'Good afternoon' : 'Good evening'; }
-  function currentBlock(blocks, m) {
-    for (let i = 0; i < blocks.length; i++) { const b = blocks[i], s = toMin(b.s), e = toMin(b.e); const inB = e > s ? m >= s && m < e : (m >= s || m < e); if (inB) { const left = e > s ? e - m : (m >= s ? 1440 - m + e : e - m); return Object.assign({}, b, { left, next: blocks[i + 1] || blocks[0] }); } }
-    return null;
-  }
+  const currentBlock = (blocks, m) => C.currentBlock(blocks, m);
   function taskRow(t, ds) {
     const due = taskDue(t), late = due < ds && !taskDone(t), mod = t.m && C.MODULES.find(m => m.c === t.m);
     const link = mod && mod.local ? `<a href="${mod.local}" class="lnk">open notes ↗</a>` : (mod ? `<span class="tag">notes coming</span>` : '');
@@ -213,7 +199,7 @@
 
   // ---------- PREP ----------
   function viewPrep() {
-    const ds = nowIST().date, ph = C.PHASES.find(p => ds >= p.s && ds <= p.e) || C.PHASES[0];
+    const ds = nowIST().date, ph = C.phaseAt(ds);
     const best = S.math.reduce((a, m) => Math.max(a, m.score), 0), recent = S.math.slice(-20);
     const done = C.TASKS.filter(taskDone).length;
     const months = {}; C.TASKS.forEach(t => { const k = taskDue(t).slice(0, 7); (months[k] = months[k] || []).push(t); });
@@ -245,52 +231,108 @@
     return `<svg viewBox="0 0 ${w} ${h}" class="spark"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
   }
 
-  // ---------- FEED ----------
-  let feedIdx = LS.get('vikram_feed_idx', Math.floor(Math.random() * C.FEED.length));
-  let feedGen = null, feedPuz = null, FPOOL = null, FMAP = null;
-  function feedMap() { if (FMAP) return FMAP; const n = feedPool().length, out = []; let st = 0; for (let i = 0; st < n; i++) { const k = i % 4 === 3 ? 'q' : i % 9 === 5 ? 'c' : i % 6 === 1 ? 'f' : i % 10 === 8 ? 'v' : null; out.push(k || st++); } return (FMAP = out); }
+  // ---------- FEED: full-screen cards you swipe like reels (Inshorts layout: picture on top, headline, short text, footer) ----------
+  let FPOOL = null;
   function feedPool() {
     if (FPOOL) return FPOOL;
     const L = typeof VK_LIBRARY !== 'undefined' ? VK_LIBRARY : { QUOTES: [], TEXTS: [] };
     const qs = (L.QUOTES || []).map(q => { const t = L.TEXTS.find(x => x.id === q.id); return { k: 'history', q: '“' + q.q + '”', a: t.author + ', ' + t.title + ' (' + t.era + '). ' + q.why, lib: q.id, li: q.i }; });
     const out = []; let qi = 0; C.FEED.forEach((c, i) => { out.push(c); if (i % 3 === 2 && qi < qs.length) out.push(qs[qi++]); }); return (FPOOL = out.concat(qs.slice(qi)));
   }
-  function viewFeed() { let h = viewFeedCards(); const i = h.indexOf('</section>') + 10; const lv = EXT.feedCard && EXT.feedCard(LS.get('vikram_feed_n', 0));
-    if (lv) { feedPuz = null; h = h.slice(0, i).replace(/<h1>.*?<\/h1>/, '<h1>' + lv.h + '</h1>') + lv.html + '<div class="row-between"><button class="btn ghost" data-act="feedprev">← Back</button><button class="btn" data-act="feednext">Next card →</button></div>'; }
-    const j = h.indexOf('</section>') + 10; return h.slice(0, j) + Story.shelf() + h.slice(j).replace('Cards grow every batch: original history texts, French, aptitude, geopolitics.', 'This feed never ends: live cards from Wikipedia, the Gita, French and new words are mixed in.'); }
-  function viewFeedCards() {
-    const ds = nowIST().date, dd = day(ds);
-    const slot = feedMap()[feedIdx % feedMap().length];
-    if (slot === 'q' && typeof VK_PRACTICE !== 'undefined') { const g = feedGen || (feedGen = VK_PRACTICE.one());
-      return `<section class="hero small"><div class="eyebrow">Feed · instead of Instagram</div><h1>Solve this one.</h1><div class="meta"><span class="pill"><span class="dot"></span>${(dd.urges && dd.urges.n) || 0} urges beaten today</span><span class="pill">${(dd.cards && dd.cards.n) || 0} cards read</span></div></section>
-      <div class="feedcard k-apt"><div class="eyebrow">Solve it · ${esc(g.t)}</div>${g.ctx || ''}<h2>${esc(g.q)}</h2><div class="opts">${g.opts.map((o, i) => `<button class="opt" data-act="feedopt" data-i="${i}">${esc(o)}</button>`).join('')}</div><div class="ans hide" id="ans">${esc(g.exp)}</div></div>
-      <div class="row-between"><button class="btn ghost" data-act="feedprev">← Back</button><button class="btn" data-act="feednext">Next card →</button></div>`; }
-    const hero = t => `<section class="hero small"><div class="eyebrow">Feed · instead of Instagram</div><h1>${t}</h1><div class="meta"><span class="pill"><span class="dot"></span>${(dd.urges && dd.urges.n) || 0} urges beaten today</span><span class="pill">${(dd.cards && dd.cards.n) || 0} cards read</span></div></section>`;
-    const nav = `<div class="row-between"><button class="btn ghost" data-act="feedprev">← Back</button><button class="btn" data-act="feednext">Next card →</button></div>`;
-    if (slot === 'c' && typeof VK_PUZZLES !== 'undefined') { const P = VK_PUZZLES.mixed, puz = S.chess.puz || {}; const open = P.filter(p => !puz[p.id]); const p = (open.length ? open : P)[Math.floor(feedIdx / 9) % (open.length || P.length)]; feedPuz = p;
-      return hero('Find the move.') + `<div class="feedcard k-chess"><div class="eyebrow">Chess puzzle · rated ${p.r}</div><p id="kMsg" class="kmsg"></p><div id="feedBoard"></div><div class="row"><button class="btn sm ghost" id="kH">Hint</button><button class="btn sm ghost" id="kS">Solution</button></div></div>` + nav; }
-    feedPuz = null;
-    if (slot === 'f' && typeof VK_FRENCH !== 'undefined') { const all = VK_FRENCH.UNITS.flatMap(u => u.w); const w = all[(feedIdx * 7) % all.length];
-      return hero('Un mot, s\'il vous plaît.') + `<div class="feedcard k-french"><div class="eyebrow">Français</div><h2>${esc(w[0])} <button class="btn sm ghost" data-act="l-say" data-t="${esc(w[0])}">🔊</button></h2><div class="ans" id="ans">${esc(w[1])} · <span class="muted">${esc(w[2])}</span></div></div>` + nav; }
-    if (slot === 'v' && typeof VK_WORDS !== 'undefined') { const A = allWords(), w = A[(feedIdx * 13) % A.length];
-      return hero('Word up.') + `<div class="feedcard k-words"><div class="eyebrow">English · ${esc(w[1])}</div><h2>${esc(w[0])} <button class="btn sm ghost" data-act="w-say" data-t="${esc(w[0])}">🔊</button></h2><div class="ans hide" id="ans">${esc(w[2])}<br><span class="muted">"${esc(w[3])}"</span></div><button class="btn sm" data-act="reveal">Reveal meaning</button> <a class="lnk" href="${dictUrl(w)}" target="_blank" rel="noopener">dictionary ↗</a></div>` + nav; }
-    const c = feedPool()[typeof slot === 'number' ? slot : feedIdx % feedPool().length];
-    const label = c.lib ? 'From the originals' : { apt: 'Solve it', history: 'History', geo: 'Geopolitics', french: 'Français', biz: 'Business', mind: 'Mind' }[c.k];
-    return `<section class="hero small"><div class="eyebrow">Feed · instead of Instagram</div><h1>One card. Then another.</h1><div class="meta"><span class="pill"><span class="dot"></span>${(dd.urges && dd.urges.n) || 0} urges beaten today</span><span class="pill">${(dd.cards && dd.cards.n) || 0} cards read</span></div></section>
-    <div class="feedcard k-${c.k}"><div class="eyebrow">${label}</div><h2 class="${c.lib ? 'quote' : ''}">${esc(c.q)}</h2><div class="ans ${c.k === 'apt' ? 'hide' : ''}" id="ans">${esc(c.a)}</div>${c.k === 'apt' ? '<button class="btn sm" data-act="reveal">Reveal answer</button>' : ''}${c.lib ? `<button class="btn sm ghost" data-act="l-read" data-id="${c.lib}" data-i="${c.li}">Read the passage</button>` : ''}</div>
-    <div class="row-between"><button class="btn ghost" data-act="feedprev">← Back</button><button class="btn" data-act="feednext">Next card →</button></div>
-    <p class="muted small center">Cards grow every batch: original history texts, French, aptitude, geopolitics.</p>`;
+  const RK = { apt: ['Solve it', '∑', '#e36a35'], history: ['History', '❦', '#8a5a2b'], geo: ['Geopolitics', '◍', '#2d5d8a'], french: ['Français', 'Fr', '#3c4fb3'], biz: ['Business', '₹', '#174c3c'], mind: ['Mind', '◐', '#b8860b'], words: ['English', 'Aa', '#6b5b95'], chess: ['Chess', '♞', '#33413a'], gita: ['Bhagavad Gita', 'ॐ', '#7a3b1d'], q: ['Solve it', '?', '#e36a35'], story: ['Stories', '▶', '#8a5a2b'] };
+  const Reels = {
+    items: [], n0: 0, seen: -1, io: null, qmap: {}, board: -1,
+    view() { return `<div class="reels" id="reels" tabindex="0"></div><div class="rhud"><button class="rchip" data-act="r-stories">▤ Stories</button><span class="rchip" id="rCount"></span></div><div class="rnav"><button data-act="r-up" aria-label="Previous card">▲</button><button data-act="r-down" aria-label="Next card">▼</button></div>`; },
+    // which kind of card sits at position n (a fixed rhythm, so the mix never clumps)
+    kind(n) { return ['card', 'wiki', 'card', 'q', 'gita', 'card', 'word', 'fr', 'wiki', 'card', 'en', n % 24 === 11 ? 'chess' : 'story'][n % 12]; },
+    make(n) {
+      let k = this.kind(n), it = null; const lv = EXT.liveTake;
+      if (k === 'wiki' || k === 'gita' || k === 'fr' || k === 'en') { it = lv ? lv(k) : null; if (!it) k = k === 'fr' ? 'frb' : k === 'en' ? 'word' : 'card'; }
+      if (k === 'q') { if (typeof VK_PRACTICE === 'undefined') k = 'card'; else { it = VK_PRACTICE.one(); this.qmap[n] = it; } }
+      if (k === 'chess') { if (typeof VK_PUZZLES === 'undefined') k = 'card'; else { const P = VK_PUZZLES.mixed, puz = S.chess.puz || {}, open = P.filter(p => !puz[p.id]); it = (open.length ? open : P)[Math.floor(n / 24) % (open.length || P.length)]; this.qmap[n] = it; } }
+      if (k === 'story') { const id = Story.pick(), s = SER(id), r = stRec(id); it = { id, s, r }; }
+      if (k === 'word') { const A = allWords(); it = A[(n * 13 + 5) % A.length]; }
+      if (k === 'frb') { const all = VK_FRENCH.UNITS.flatMap(u => u.w); it = all[(n * 7 + 3) % all.length]; }
+      if (k === 'card') { const P = feedPool(), si = LS.get('vikram_feed_s', Math.floor(Math.random() * P.length)); LS.set('vikram_feed_s', (si + 1) % P.length); it = P[si % P.length]; }
+      return this.html(k, it, n);
+    },
+    top(key, img, alt) { const r = RK[key] || RK.mind; return `<div class="rtop" style="--c:${r[2]}">${img ? `<img src="${esc(img)}" alt="${esc(alt || '')}" loading="lazy" onerror="this.remove()">` : ''}<span class="rglyph">${r[1]}</span><span class="rkind">${esc(r[0])}</span></div>`; },
+    wrap(k, n, top, body, foot) { return `<article class="reel k-${k}" data-n="${n}">${top}<div class="rbody">${body}</div><div class="rfoot">${foot || ''}<span class="rswipe">swipe up ↑</span></div></article>`; },
+    html(k, it, n) {
+      if (k === 'card') { const hide = it.k === 'apt';
+        return this.wrap('card', n, this.top(it.k), `<div class="eyebrow">${it.lib ? 'From the originals' : RK[it.k][0]}</div><h2 class="${it.lib ? 'quote' : ''}">${esc(it.q)}</h2><div class="rtxt ${hide ? 'rhide' : ''}">${esc(it.a)}</div>${hide ? '<button class="btn sm" data-act="r-rev">Reveal answer</button>' : ''}`, it.lib ? `<button class="rlink" data-act="l-read" data-id="${it.lib}" data-i="${it.li}">Read the passage ›</button>` : '<span></span>'); }
+      if (k === 'wiki') { const url = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(it.title.replace(/ /g, '_'));
+        return this.wrap('wiki', n, this.top(it.k === 'news' ? 'geo' : 'history', it.img, it.title).replace('class="rkind">' + (it.k === 'news' ? 'Geopolitics' : 'History'), 'class="rkind">' + (it.k === 'otd' ? 'On this day · ' + it.y : it.k === 'news' ? 'In the news' : esc(it.tag))),
+          `<h2>${esc(it.k === 'wiki' ? it.title : it.title)}</h2><div class="rtxt">${esc(it.x)}</div>`, `<button class="rlink" data-act="x-open" data-t="${esc(it.title)}">Go deeper ›</button><a class="rlink" href="${url}" target="_blank" rel="noopener">Wikipedia ↗</a>`); }
+      if (k === 'gita') return this.wrap('gita', n, this.top('gita', 'gita/img/s' + (1 + (it.c * 7 + it.v) % 12) + '.jpg'), `<div class="eyebrow">Bhagavad Gita · ${it.c}.${it.v}</div><h2 class="quote">${esc(it.t)}</h2>`, `<button class="rlink" data-act="g-open" data-c="${it.c}" data-v="${it.v}" data-one="1">Open with meaning ›</button>`);
+      if (k === 'fr') return this.wrap('fr', n, this.top('french'), `<div class="eyebrow">Français · say it aloud</div><h2>${esc(it.fr)}</h2><div class="rtxt rhide">${esc(it.en)}</div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="l-say" data-t="${esc(it.fr)}">🔊 Listen</button></div>`, '<span class="rsrc">Tatoeba · CC BY</span>');
+      if (k === 'frb') return this.wrap('fr', n, this.top('french'), `<div class="eyebrow">Français</div><h2>${esc(it[0])}</h2><div class="rtxt rhide">${esc(it[1])}<br><span class="muted">${esc(it[2] || '')}</span></div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="l-say" data-t="${esc(it[0])}">🔊 Listen</button></div>`, '<span></span>');
+      if (k === 'en') { const has = S.live && S.live.words && S.live.words[it.w] && S.live.words[it.w].v;
+        return this.wrap('en', n, this.top('words'), `<div class="eyebrow">New word · ${esc(it.p)}</div><h2>${esc(it.w)}</h2><div class="rtxt rhide">${esc(it.d)}<br><span class="muted">related to “${esc(it.from)}”</span></div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="w-say" data-t="${esc(it.w)}">🔊</button><button class="btn sm ghost" data-act="lv-addw" data-w="${esc(it.w)}" data-p="${esc(it.p)}" data-d="${esc(it.d)}">${has ? '✓ In my words' : '＋ My words'}</button></div>`, `<a class="rlink" href="https://en.wiktionary.org/wiki/${encodeURIComponent(it.w)}" target="_blank" rel="noopener">Dictionary ↗</a>`); }
+      if (k === 'word') return this.wrap('en', n, this.top('words'), `<div class="eyebrow">English · ${esc(it[1])}</div><h2>${esc(it[0])}</h2><div class="rtxt rhide">${esc(it[2])}${it[3] ? `<br><span class="muted">"${esc(it[3])}"</span>` : ''}</div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="w-say" data-t="${esc(it[0])}">🔊</button></div>`, `<a class="rlink" href="${dictUrl(it)}" target="_blank" rel="noopener">Dictionary ↗</a>`);
+      if (k === 'q') return this.wrap('q', n, this.top('q'), `<div class="eyebrow">Solve it · ${esc(it.t)}</div>${it.ctx || ''}<h2>${esc(it.q)}</h2><div class="opts">${it.opts.map((o, i) => `<button class="opt" data-act="r-opt" data-i="${i}">${esc(o)}</button>`).join('')}</div><div class="rtxt rhide">${esc(it.exp)}</div>`, '<span class="rsrc">fresh question, computed answer</span>');
+      if (k === 'chess') return this.wrap('chess', n, this.top('chess'), `<div class="eyebrow">Chess puzzle · rated ${it.r}</div><p class="kmsg" id="kMsg${n}"></p><div class="rboard"></div><div class="row"><button class="btn sm ghost" data-act="r-hint">Hint</button><button class="btn sm ghost" data-act="r-sol">Solution</button></div>`, '<span class="rsrc">Lichess puzzle · CC0</span>');
+      if (k === 'story') { const { s, r } = it, im = VK_STORIES.IMG && VK_STORIES.IMG[s.cover];
+        return this.wrap('story', n, this.top('story', im ? 'stories/img/' + s.cover + '.jpg' : '', s.t), `<div class="eyebrow">Story series${r.max >= 0 && r.n ? ` · card ${Math.min(r.i + 1, r.n)} of ${r.n}` : ''}</div><h2>${esc(s.t)}</h2><div class="rtxt">${esc(s.sub)}. Swipe through it with maps and pictures, one short card at a time.</div><div class="row"><button class="btn" data-act="s-open" data-id="${s.id}">${r.max >= 0 ? 'Continue' : 'Start'} ▶</button></div>`, '<button class="rlink" data-act="r-stories">All series ›</button>'); }
+      return '';
+    },
+    add(k) { const box = $('#reels'); if (!box) return; let h = ''; for (let i = 0; i < k; i++) { const n = this.n0 + this.items.length; this.items.push(n); h += this.make(n); } box.insertAdjacentHTML('beforeend', h); $$('.reel:not([data-o])', box).forEach(el => { el.dataset.o = 1; this.io && this.io.observe(el); }); },
+    meta() { const d = S.days[nowIST().date] || {}, el = $('#rCount'); if (el) el.textContent = ((d.cards && d.cards.n) || 0) + ' today'; },
+    bind() {
+      const box = $('#reels'); if (!box) return; const tb = $('.topbar'), bb = $('.tabbar');
+      const fit = () => { box.style.top = tb.offsetHeight + 'px'; box.style.bottom = (getComputedStyle(bb).display === 'none' ? 0 : bb.offsetHeight) + 'px'; }; fit(); this.fit = fit;
+      this.items = []; this.qmap = {}; this.board = -1; this.n0 = LS.get('vikram_feed_n', 0); this.seen = this.n0 - 1;
+      if (this.io) this.io.disconnect();
+      this.io = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && e.intersectionRatio >= 0.6) this.active(e.target); }), { root: box, threshold: [0.6] }) : null;
+      this.add(5); this.meta();
+      box.onkeydown = e => { if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); this.step(1); } if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); this.step(-1); } };
+      if (matchMedia('(hover:hover)').matches) box.focus({ preventScroll: true });
+    },
+    step(d) { const box = $('#reels'); if (box) box.scrollBy({ top: d * box.clientHeight, behavior: 'smooth' }); },
+    active(el) {
+      const n = +el.dataset.n, ds = nowIST().date; this.cur = el;
+      if (n > this.seen) { this.seen = n; LS.set('vikram_feed_n', n); if (n > this.n0) { const d = day(ds); d.cards = { n: ((d.cards && d.cards.n) || 0) + 1, ts: ts() }; this.saveSoon(); this.meta(); } }
+      if (n >= this.n0 + this.items.length - 3) this.add(4);
+      const b = el.querySelector('.rboard'); if (b && this.board !== n) { this.board = n; const p = this.qmap[n]; $$('.rboard').forEach(x => { if (x !== b) x.innerHTML = ''; });
+        Board.puzzle(b, p, ok => { S.chess.puz = S.chess.puz || {}; S.chess.puz[p.id] = { ok, d: nowIST().date, ts: ts() }; save(); }, el.querySelector('.kmsg')); }
+    },
+    act(act, a) {
+      const el = a.closest('.reel');
+      if (act === 'r-stories') { ov(`<div class="quizbox"><div class="row-between"><span class="eyebrow">Stories · swipe series</span><button class="btn sm ghost" id="rsX">✕</button></div>${Story.shelf()}</div>`); $('#rsX').onclick = ovClose; return; }
+      if (act === 'r-up' || act === 'r-down') return this.step(act === 'r-up' ? -1 : 1);
+      if (!el) return;
+      if (act === 'r-rev') { const h = el.querySelector('.rhide'); if (h) h.classList.remove('rhide'); a.remove(); }
+      if (act === 'r-opt') { const g = this.qmap[+el.dataset.n], i = +a.dataset.i; if (!g) return; $$('.opt', el).forEach((b, j) => { b.disabled = true; if (j === g.a) b.classList.add('right'); else if (j === i) b.classList.add('wrong'); }); const h = el.querySelector('.rhide'); if (h) h.classList.remove('rhide'); if (navigator.vibrate) navigator.vibrate(i === g.a ? 15 : [30, 40, 30]);
+        const d = day(nowIST().date); d.fq = { n: ((d.fq && d.fq.n) || 0) + 1, ok: ((d.fq && d.fq.ok) || 0) + (i === g.a ? 1 : 0), ts: ts() }; this.saveSoon(); }
+      if ((act === 'r-hint' || act === 'r-sol') && this.board === +el.dataset.n) act === 'r-hint' ? Board.hint() : Board.solve();
+    }
+  };
+  Reels.saveSoon = debounce(() => save(), 1500);
+  function viewFeed() { return Reels.view(); }
+
+  // ---------- THIS WEEK: targets that set themselves from your own last four weeks, so there is always a next step ----------
+  function weekTargets(ds) {
+    const wk = weekKey(ds), days = [...Array(7)].map((_, i) => addDays(wk, i)), upto = days.filter(d => d <= ds);
+    const wkFocus = w => [...Array(7)].map((_, i) => addDays(w, i)).reduce((a, d) => a + focusMins(d), 0);
+    const hist = [1, 2, 3, 4].map(i => wkFocus(addDays(wk, -7 * i))).filter(x => x > 0), avg = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : 0;
+    const fT = Math.max(300, Math.min(2400, Math.round(avg * 1.1 / 30) * 30)); // at least 5 hours; 10% above your recent average; never absurd
+    const good = upto.filter(d => score(d) >= 60).length, sets = S.practice.filter(p => days.includes(p.d)).length + S.math.filter(m => days.includes(m.d)).length;
+    const read = upto.filter(d => isOn(S.days[d] || { items: {} }, 'reading')).length, rv = !!S.reviews[wk];
+    return [['Verified focus', Math.round(wkFocus(wk) / 6) / 10, fT / 60, 'h'], ['Days at 60+', good, 5, ''], ['Practice sets + sprints', sets, 5, ''], ['Reading days', read, 5, ''], ['Weekly review', rv ? 1 : 0, 1, '']];
+  }
+  function weekCard(ds) {
+    const T = weekTargets(ds), wd = (new Date(ds + 'T00:00:00Z').getUTCDay() + 6) % 7;
+    return `<h3 class="h">This week</h3><div class="card wk">${T.map(([t, v, g, u]) => `<div class="wkr ${v >= g ? 'ok' : ''}"><span>${v >= g ? '✓ ' : ''}${esc(t)}</span><b>${v}${u}/${g}${u}</b><i style="--p:${Math.min(100, Math.round(100 * v / g))}%"></i></div>`).join('')}<small class="muted">${7 - wd} day${7 - wd === 1 ? '' : 's'} left. Targets set themselves from your last four weeks.</small></div>`;
   }
 
   // ---------- LIFE ----------
   function viewLife() {
     const ds = nowIST().date, p = S.profile || {};
     const days = [...Array(35)].map((_, i) => addDays(ds, i - 34));
-    const hs = C.HABITS.filter(h => h.start <= (ds < '2026-12-01' ? '2026-12-01' : ds));
+    const hs = C.activeItems(Object.assign({}, S, { comeback: { active: false }, days: {} }), ds).map(id => Object.assign({}, habitById[id], { t: C.label(S, id, ds) }));
     const w = (S.writing[ds] && S.writing[ds].text) || '', wc = w.split(/\s+/).filter(Boolean).length;
     return `<section class="hero small"><div class="eyebrow">Life · the reason for all of this</div><h1>Why</h1><p>${esc(p.why || 'Write your why in More → Profile.')}</p></section>
     <div class="card"><div class="row-between"><div><h3>Weekly review</h3><small class="muted">Score, verified focus, pledges, accuracy, stake · send to your partner</small></div><button class="btn" data-act="go" data-to="review">Open</button></div></div>
-    <div class="card"><div class="row-between"><div><h3>Learn</h3><small class="muted">History from the originals · English words · French · chess</small></div><button class="btn" data-act="go" data-to="learn">Open</button></div></div>
     <div class="card"><h3>The plan</h3><div class="plan">${(p.plan || []).map(x => `<div><span class="tm">${esc(x.when)}</span><span>${esc(x.t)}</span></div>`).join('')}</div></div>
     <h3 class="h">Habits · last 5 weeks</h3>
     <div class="card heat">${hs.map(h => `<div class="hrow"><span class="hl">${esc(h.t)}</span><span class="cells">${days.map(d => `<i class="${S.days[d] && isOn(S.days[d], h.id) ? 'on' : (d < h.start ? 'na' : '')}" title="${d}"></i>`).join('')}</span></div>`).join('')}</div>
@@ -306,6 +348,8 @@
     const ds = nowIST().date, dt = dayType(ds);
     return `<section class="hero small"><div class="eyebrow">Settings · v${CFG.version}</div><h1>Control room</h1></section>
     <button class="card nextcard gcont" data-act="go-seasons"><span><b>Season: ${esc(C.seasonAt(ds).n)}</b><small>Change your phase of life, habits and goals</small></span><span class="go">▶</span></button>
+    <button class="card nextcard gcont" data-act="go-tab" data-k="schedule"><span><b>Schedule: up at ${C.hm(C.wakeOf(blocksFor(ds)))}${C.bedOf(blocksFor(ds)) != null ? ', bed at ' + C.hm(C.bedOf(blocksFor(ds))) : ''}</b><small>Change wake-up time, block times, add or remove blocks. Today and reminders follow.</small></span><span class="go">▶</span></button>
+    ${(EXT.moreCards || []).map(f => { try { return f(); } catch (e) { return ''; } }).join('')}
     <div class="row" style="margin:10px 0"><button class="btn sm" data-act="go-tab" data-k="write">✎ Writing desk</button><button class="btn sm ghost" data-act="go-search">⌕ Search everything</button><button class="btn sm ghost" data-act="go-tab" data-k="year">Year in VIKRAM</button></div>
     <div class="card"><h3>Sync (phone ⇄ laptop)</h3><p class="small muted">Your data syncs through a <b>private</b> GitHub repo using a token that stays on this device. Status: <b>${Sync.status}</b>${Sync.last ? ' · last ' + new Date(Sync.last).toLocaleTimeString('en-IN') : ''} ${Sync.err ? '· ' + esc(Sync.err) : ''}</p>
       <div class="form"><input id="sOwner" placeholder="GitHub username" value="${esc(cfg.owner || '')}"><input id="sRepo" placeholder="data repo (e.g. vikram-data)" value="${esc(cfg.repo || 'vikram-data')}"><input id="sToken" type="password" placeholder="fine-grained token (contents: read/write)" value="${esc(cfg.token || '')}"></div>
@@ -314,8 +358,6 @@
     <div class="card"><h3>Notifications</h3><p class="small muted">Permission: <b>${perm}</b>. Push needs the installed app (https). Exact-time alarms come from the calendar file below.</p>
       <div class="row"><button class="btn" data-act="push">Enable push on this device</button><button class="btn ghost" data-act="pushtest">Test notification</button></div></div>
     <div class="card"><h3>Calendar alarms</h3><p class="small muted">Downloads a calendar file with every block of your next 62 days (each with an alert at its start time). Import it into Google Calendar: it rings on phone and laptop at the exact time. Re-download monthly.</p><button class="btn" data-act="ics">Download vikram-alarms.ics</button></div>
-    <div class="card"><h3>Today's schedule type</h3><select id="dtSel">${Object.entries(C.SCHEDULES).filter(([k]) => C.seasonAt(ds).types.includes(k) || k === dt).map(([k, s]) => `<option value="${k}" ${k === dt ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select><p class="small muted">Change it for today (exam day, travel, holiday class-off).</p></div>
-    <div class="card"><h3>Edit block times</h3><select id="edSel">${Object.entries(C.SCHEDULES).filter(([k]) => C.seasonAt(ds).types.includes(k)).map(([k, s]) => `<option value="${k}">${esc(s.name)}</option>`).join('')}</select><div id="edBox"></div></div>
     <div class="card"><h3>Install on phone</h3><ol class="plain small"><li>Open your Vikram link in Chrome (Android) or Safari (iPhone).</li><li>Android: menu ⋮ → <b>Add to Home screen</b>. iPhone: Share → <b>Add to Home Screen</b>.</li><li>Put it where Instagram was. Move Instagram to the last screen and set a 20-minute daily limit (Digital Wellbeing / Screen Time).</li></ol></div>
     <div class="card"><h3>Backup</h3><div class="row"><button class="btn" data-act="export">Export backup</button><label class="btn ghost">Import<input type="file" id="importFile" accept="application/json" hidden></label></div></div>
     <div class="card"><h3>Theme</h3><div class="row"><button class="btn ghost" data-act="theme" data-v="light">Light</button><button class="btn ghost" data-act="theme" data-v="dark">Dark</button><button class="btn ghost" data-act="theme" data-v="auto">Auto</button></div></div>
@@ -334,7 +376,7 @@
       const m = $('[data-act=minimum]'); if (m) m.onchange = () => { day(ds).minimum = { v: m.checked, ts: ts() }; save(); render(); };
     },
     prep() { const ds = nowIST().date; $$('[data-task]').forEach(cb => cb.onchange = () => { S.tasks[cb.dataset.task] = { done: cb.checked, ts: ts() }; save(); render(); }); },
-    feed() { if (feedPuz && $('#feedBoard')) { const p = feedPuz; Board.puzzle($('#feedBoard'), p, ok => { S.chess.puz = S.chess.puz || {}; S.chess.puz[p.id] = { ok, d: nowIST().date, ts: ts() }; save(); }); $('#kH').onclick = () => Board.hint(); $('#kS').onclick = () => Board.solve(); } },
+    feed() { Reels.bind(); },
     life() {
       const ds = nowIST().date, w = $('#writing');
       if (w) w.oninput = debounce(() => { S.writing[ds] = { text: w.value, ts: ts() }; save(); $('#wc').textContent = w.value.split(/\s+/).filter(Boolean).length + ' words'; }, 500);
@@ -343,11 +385,6 @@
     },
     more() {
       const ds = nowIST().date;
-      $('#dtSel').onchange = e => { S.settings.dayType = S.settings.dayType || {}; S.settings.dayType[ds] = { v: e.target.value, ts: ts() }; save(); toast('Today set to ' + C.SCHEDULES[e.target.value].name); };
-      const ed = () => { const k = $('#edSel').value, list = (S.settings.blocks && S.settings.blocks[k] && S.settings.blocks[k].list) || C.SCHEDULES[k].blocks; $('#edBox').innerHTML = list.map((b, i) => `<div class="edrow"><input value="${b.s}" data-i="${i}" data-f="s" size="5"><input value="${b.e}" data-i="${i}" data-f="e" size="5"><input value="${esc(b.t)}" data-i="${i}" data-f="t"></div>`).join('') + '<div class="row"><button class="btn sm" id="edSave">Save times</button><button class="btn sm ghost" id="edReset">Reset to default</button></div>';
-        $('#edSave').onclick = () => { const nl = JSON.parse(JSON.stringify(list)); $$('#edBox input[data-i]').forEach(inp => { nl[+inp.dataset.i][inp.dataset.f] = inp.value.trim(); }); S.settings.blocks = S.settings.blocks || {}; S.settings.blocks[k] = { list: nl, ts: ts() }; save(); toast('Schedule saved'); };
-        $('#edReset').onclick = () => { S.settings.blocks = S.settings.blocks || {}; S.settings.blocks[k] = { list: null, ts: ts() }; save(); ed(); }; };
-      $('#edSel').onchange = ed; ed();
       $('#importFile').onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { try { S = merge(S, JSON.parse(r.result)); save(); toast('Backup merged'); render(); } catch (x) { toast('Not a Vikram backup'); } }; r.readAsText(f); };
     }
   };
@@ -355,10 +392,9 @@
     const a = e.target.closest('[data-act]'); if (!a) return; const act = a.dataset.act, ds = nowIST().date;
     if (EXT.acts[act]) return EXT.acts[act](a, e);
     if (act === 'go-seasons') return go('seasons');
-    if (act === 'urge') { const d = day(ds); d.urges = { n: ((d.urges && d.urges.n) || 0) + 1, ts: ts() }; save(); go('feed'); Story.open(Story.pick()); toast('Urge noticed. A story instead.'); }
+    if (act === 'urge') { const d = day(ds); d.urges = { n: ((d.urges && d.urges.n) || 0) + 1, ts: ts() }; save(); go('feed'); toast('Urge noticed. Swipe these instead.'); }
     if (act === 's-open') Story.open(a.dataset.id);
-    if (act === 'feednext' || act === 'feedprev') { feedGen = null; LS.set('vikram_feed_n', Math.max(0, LS.get('vikram_feed_n', 0) + (act === 'feednext' ? 1 : -1))); feedIdx = (feedIdx + (act === 'feednext' ? 1 : feedMap().length - 1)) % feedMap().length; LS.set('vikram_feed_idx', feedIdx); if (act === 'feednext') { const d = day(ds); d.cards = { n: ((d.cards && d.cards.n) || 0) + 1, ts: ts() }; save(); } render(); }
-    if (act === 'feedopt' && feedGen) { const i = +a.dataset.i; $$('.opt').forEach((b, j) => { b.disabled = true; if (j === feedGen.a) b.classList.add('right'); else if (j === i) b.classList.add('wrong'); }); $('#ans').classList.remove('hide'); if (navigator.vibrate) navigator.vibrate(i === feedGen.a ? 15 : [30, 40, 30]); }
+    if (act && act.startsWith('r-')) return Reels.act(act, a);
     if (act === 'go') { if (a.dataset.k) LTAB = a.dataset.k; go(a.dataset.to); }
     if (['focus', 'pledge', 'pledge1', 'pledge-edit', 'r-wk', 'r-save', 'r-paid', 'r-copy', 'r-send', 'a-save'].includes(act)) Acct.act(act, a);
     if (act === 'w-set') Wd.open(a.dataset.id);
@@ -393,7 +429,7 @@
       inp.oninput = () => { if (+inp.value === this.q[1]) { this.score++; $('#mS').textContent = this.score; this.q = this.gen(); $('#mQ').textContent = this.q[0]; inp.value = ''; } };
       this.iv = setInterval(() => { this.t--; $('#mTime').textContent = this.t; if (this.t <= 0) this.end(); }, 1000); },
     end() { clearInterval(this.iv); const ds = nowIST().date; const best = S.math.reduce((a, m) => Math.max(a, m.score), 0);
-      S.math.push({ id: 'm' + ts(), d: ds, score: this.score, ts: ts() }); const d = day(ds); if (habitById.aptitude.start <= ds && nowIST().mins >= 1050) d.items.aptitude = { v: true, ts: ts() }; save();
+      S.math.push({ id: 'm' + ts(), d: ds, score: this.score, ts: ts() }); const d = day(ds); if (live('aptitude', ds) && nowIST().mins >= 1050) d.items.aptitude = { v: true, ts: ts() }; save();
       $('#mQ').innerHTML = `${this.score >= best && this.score > 0 ? '🏆 New best! ' : ''}Score ${this.score}`; $('#mA').disabled = true; const s = $('#mStart'); s.style.display = ''; s.textContent = 'Again'; },
     close() { clearInterval(this.iv); $('#overlay').classList.remove('show'); render(); }
   };
@@ -415,7 +451,7 @@
       this.items.forEach((q, i) => { const ok = this.ans[i] === q.a; if (ok) sc++; topics[q.t] = topics[q.t] || [0, 0]; topics[q.t][0] += ok ? 1 : 0; topics[q.t][1]++; });
       const secs = Math.round((Date.now() - this.t0) / 1000);
       S.practice.push({ id: 'p' + ts(), mode: this.mode, sc, n: this.items.length, secs, topics, d: ds, ts: ts() });
-      if (habitById.aptitude.start <= ds && nowIST().mins >= 1050) day(ds).items.aptitude = { v: true, ts: ts() };
+      if (live('aptitude', ds) && nowIST().mins >= 1050) day(ds).items.aptitude = { v: true, ts: ts() };
       save();
       const items = this.items, ans = this.ans; this.items = null;
       $('#overlay').innerHTML = `<div class="quizbox"><div class="row-between"><span class="eyebrow">Result</span><button class="btn sm ghost" id="qClose">✕</button></div>
@@ -638,11 +674,11 @@
         return `<div class="sq ${light ? 'l' : 'd'} ${hl && hl.includes(i) ? 'hl' : ''} ${sel === i ? 'sel' : ''}" data-sq="${i}">${pc ? `<span class="pc ${pc === pc.toUpperCase() ? 'pw' : 'pb'}">${GL[pc.toLowerCase()]}︎</span>` : ''}</div>`; }).join('')}</div>`;
       el.querySelectorAll('.sq').forEach(s => s.onclick = () => this.onTap && this.onTap(+s.dataset.sq));
     },
-    puzzle(el, p, done) {
+    puzzle(el, p, done, mEl) {
       const ms = p.m.split(' '); let pos = fenParse(p.fen), step = 0, sel = null, hl = null, clean = true, over = false;
       const me = pos.side === 'w' ? 'b' : 'w', mine = pc => pc && (me === 'w' ? pc === pc.toUpperCase() : pc === pc.toLowerCase());
       const draw = () => this.draw(el, pos, me, hl, sel);
-      const msg = t => { const m = $('#kMsg'); if (m) m.innerHTML = t; };
+      const msg = t => { const m = mEl || $('#kMsg'); if (m) m.innerHTML = t; };
       const play = u => { hl = [sqIdx(u.slice(0, 2)), sqIdx(u.slice(2, 4))]; pos = applyUci(pos, u); step++; sel = null; draw(); };
       const finish = ok => { over = true; this.onTap = null; msg(ok ? '<b>Solved ✓</b>' : 'Solution shown. Try to see why it works.'); done(ok); };
       const oppMove = () => setTimeout(() => { play(ms[step]); if (step >= ms.length) finish(clean); else msg(`<b>${me === 'w' ? 'White' : 'Black'} to move.</b> Find the best move.`); }, 550);
@@ -670,7 +706,7 @@
   const strict = () => !(S.settings.strict && S.settings.strict.v === false);
   // evidence rules: what counts as proof for each habit
   const VERIFY = {
-    wake5: { how: 'Open VIKRAM by 5:30', test: (ds, mm) => { const f = S.days[ds] && S.days[ds].firstSeen; return !!f && f.v <= (mm ? 360 : 330); } },
+    wake5: { how: ds => 'Open VIKRAM by ' + C.hm(C.wakeOf(blocksFor(ds)) + 30), test: (ds, mm) => { const f = S.days[ds] && S.days[ds].firstSeen, w = C.wakeOf(blocksFor(ds)); return !!f && f.v <= w + (mm ? 60 : 30) && f.v >= w - 120; } },
     deep1: { how: 'Focus timer: 45 min before 13:00', act: 'focus', test: (ds, mm) => focusMins(ds, 'study', 780) >= (mm ? 25 : 45) },
     deep2: { how: 'Focus 90 min total, or one timed set', act: 'focus', test: (ds, mm) => focusMins(ds, 'study') >= (mm ? 25 : 90) || S.practice.some(p => p.d === ds && p.mode !== 'quick') },
     aptitude: { how: 'A math sprint or practice set', act: 'mathgo', test: ds => S.math.some(m => m.d === ds) || S.practice.some(p => p.d === ds) },
@@ -684,7 +720,7 @@
   };
   function autoVerify(ds) {
     if (SIM && !qs.get('test')) return false; const d = day(ds), mm = minimumMode(ds); let ch = false;
-    Object.entries(VERIFY).forEach(([id, r]) => { if (habitById[id] && habitById[id].start <= ds && r.test(ds, mm) && !(d.items[id] && d.items[id].v && d.items[id].src === 'auto')) { d.items[id] = { v: true, src: 'auto', ts: ts() }; ch = true; } });
+    Object.entries(VERIFY).forEach(([id, r]) => { if (live(id, ds) && r.test(ds, mm) && !(d.items[id] && d.items[id].v && d.items[id].src === 'auto')) { d.items[id] = { v: true, src: 'auto', ts: ts() }; ch = true; } });
     if (ch) save(); return ch;
   }
   const verified = (ds, id) => { const it = S.days[ds] && S.days[ds].items[id]; return !!(it && it.v && it.src === 'auto'); };
@@ -787,8 +823,8 @@
   const weekKey = ds => { const wd = (new Date(ds + 'T00:00:00Z').getUTCDay() + 6) % 7; return addDays(ds, -wd); };
   let RWEEK = null;
   function weekStats(wk) {
-    const days = [...Array(7)].map((_, i) => addDays(wk, i)), today = nowIST().date, past = days.filter(x => x <= today && x >= '2026-12-01');
-    const sc = days.map(x => x <= today && x >= '2026-12-01' ? score(x) : null), fm = days.map(x => focusMins(x));
+    const days = [...Array(7)].map((_, i) => addDays(wk, i)), today = nowIST().date, past = days.filter(x => x <= today && x >= C.START);
+    const sc = days.map(x => x <= today && x >= C.START ? score(x) : null), fm = days.map(x => focusMins(x));
     let pl = 0, pk = 0; past.forEach(x => { const p = S.days[x] && S.days[x].pledge; if (p) { pl += p.items.length; pk += p.items.filter(i => i.done).length; } });
     const pr = S.practice.filter(p => days.includes(p.d)), q = pr.reduce((a, p) => a + p.n, 0), ok = pr.reduce((a, p) => a + p.sc, 0);
     const cnt = (o, f) => Object.values(o).filter(f).length;
@@ -1144,9 +1180,9 @@
 
   // ================= calendar (.ics) =================
   function downloadICS() {
-    const start = nowIST().date < '2026-12-01' ? '2026-12-01' : nowIST().date; const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//VIKRAM//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:VIKRAM', 'X-WR-TIMEZONE:Asia/Kolkata'];
-    for (let i = 0; i < 62; i++) { const ds = addDays(start, i); blocksFor(ds).forEach((b, j) => { if (!b.nudge && b.k !== 'prep') return; const dt = ds.replace(/-/g, ''); let endDs = ds; if (toMin(b.e) <= toMin(b.s)) endDs = addDays(ds, 1);
-      L.push('BEGIN:VEVENT', `UID:vikram-${dt}-${j}@vikram`, `DTSTAMP:${dt}T000000Z`, `DTSTART;TZID=Asia/Kolkata:${dt}T${b.s.replace(':', '')}00`, `DTEND;TZID=Asia/Kolkata:${endDs.replace(/-/g, '')}T${(toMin(b.e) <= toMin(b.s) ? '05:00' : b.e).replace(':', '')}00`, `SUMMARY:${icsEsc('VIKRAM · ' + b.t)}`, `DESCRIPTION:${icsEsc(b.nudge || 'Open Vikram for this block.')}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(b.nudge || b.t)}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT'); }); }
+    const start = nowIST().date; const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//VIKRAM//EN', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:VIKRAM', 'X-WR-TIMEZONE:Asia/Kolkata'];
+    for (let i = 0; i < 62; i++) { const ds = addDays(start, i); blocksFor(ds).forEach((b, j) => { if ((!b.nudge && b.k !== 'prep') || b.mute) return; const dt = ds.replace(/-/g, ''); let endDs = ds; if (toMin(b.e) <= toMin(b.s)) endDs = addDays(ds, 1);
+      L.push('BEGIN:VEVENT', `UID:vikram-${dt}-${j}@vikram`, `DTSTAMP:${dt}T000000Z`, `DTSTART;TZID=Asia/Kolkata:${dt}T${b.s.replace(':', '')}00`, `DTEND;TZID=Asia/Kolkata:${endDs.replace(/-/g, '')}T${b.e.replace(':', '')}00`, `SUMMARY:${icsEsc('VIKRAM · ' + b.t)}`, `DESCRIPTION:${icsEsc(b.nudge || 'Open Vikram for this block.')}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEsc(b.nudge || b.t)}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT'); }); }
     L.push('END:VCALENDAR'); download('vikram-alarms.ics', L.join('\r\n'), 'text/calendar'); toast('Calendar file ready: import it into Google Calendar');
   }
   const icsEsc = s => String(s).replace(/\\/g, '\\\\').replace(/,/g, '\\,').replace(/;/g, '\\;').replace(/\n/g, '\\n');
@@ -1158,6 +1194,9 @@
     schedule() { if (!this.cfg()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.now(), 4000); },
     b64e(str) { const bytes = new TextEncoder().encode(str); let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(bin); },
     b64d(b) { return new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\n/g, '')), c => c.charCodeAt(0))); },
+    // one dated copy of everything per week in the data repo (snapshots/YYYY-MM-DD.json), so a bad sync or a lost phone can never cost more than a week
+    async snapshot(c, H) { try { const wk = weekKey(nowIST().date); if (LS.get('vikram_snap', '') === wk) return; const u = `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/snapshots/${wk}.json`;
+      const r = await fetch(u, { headers: H, cache: 'no-store' }); if (r.status === 404) { const p = await fetch(u, { method: 'PUT', headers: H, body: JSON.stringify({ message: 'weekly snapshot ' + wk, content: this.b64e(JSON.stringify(S)) }) }); if (p.ok) LS.set('vikram_snap', wk); } else if (r.ok) LS.set('vikram_snap', wk); } catch (e) { } },
     async now(loud) {
       const c = this.cfg(); if (!c) { this.status = 'off'; return; } if (this.busy || !navigator.onLine) { if (!navigator.onLine) { this.status = 'offline'; } return; }
       this.busy = true; this.status = 'syncing'; dot();
@@ -1173,7 +1212,7 @@
           const p = await fetch(url, { method: 'PUT', headers: H, body: JSON.stringify(body) });
           if (p.status === 409 || p.status === 422) { continue; }
           if (!p.ok) throw new Error('GitHub write ' + p.status);
-          this.status = 'ok'; this.last = ts(); this.err = ''; if (loud) toast('Synced'); break;
+          this.status = 'ok'; this.last = ts(); this.err = ''; if (loud) toast('Synced'); this.snapshot(c, H); break;
         }
       } catch (e) { this.status = 'error'; this.err = e.message; if (loud) toast('Sync failed: ' + e.message); }
       this.busy = false; dot(); if (TAB !== 'today' || loud) render();
@@ -1196,8 +1235,8 @@
   // in-app block reminders while the app is open (laptop)
   let lastMin = nowIST().mins;
   setInterval(() => {
-    const n = nowIST(); if (n.date < '2026-12-01') return; const m = n.mins;
-    if (m !== lastMin) { const hits = []; blocksFor(n.date).forEach(b => { const s = toMin(b.s); if (b.nudge && s > lastMin && s <= m) hits.push(b); (b.extra || []).forEach(x => { const xm = toMin(x.at); if (xm > lastMin && xm <= m) hits.push({ t: b.t, nudge: x.msg }); }); });
+    const n = nowIST(); if (n.date < C.START) { lastMin = n.mins; return; } const m = n.mins;
+    if (m !== lastMin) { const hits = []; blocksFor(n.date).forEach(b => { const s = toMin(b.s); if (b.nudge && !b.mute && s > lastMin && s <= m) hits.push(b); (b.extra || []).forEach(x => { const xm = toMin(x.at); if (xm > lastMin && xm <= m) hits.push({ t: b.t, nudge: x.msg }); }); });
       hits.forEach(b => { try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('VIKRAM · ' + b.t, { body: b.nudge, icon: 'icons/icon-192.png' }); } catch (e) { } toast(b.nudge); });
       lastMin = m; if (TAB === 'today') render(); }
   }, 20000);
@@ -1209,8 +1248,10 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { Sync.now(); render(); } else if (Sync.cfg()) Sync.now(); });
   window.addEventListener('online', () => Sync.now());
   setInterval(() => Sync.now(), 180000);
-  EXT.kit = { $, $$, esc, S: () => S, save, day, nowIST, ts, toast, ov, ovClose, render, go, loadScript, LS, speak, speakEn, addDays, fmtD, activeItems, debounce, burst, tab: () => TAB };
+  EXT.kit = { C, blocksFor, dayType, score, tasksForToday, taskDone, focusMins, weekKey, autoVerify, minimumMode, Sync, SYNCKEY, SIM, diffDays, fmtDL, download, $, $$, esc, S: () => S, save, day, nowIST, ts, toast, ov, ovClose, render, go, loadScript, LS, speak, speakEn, addDays, fmtD, activeItems, debounce, burst, tab: () => TAB };
   (EXT.boot || []).forEach(f => { try { f(EXT.kit); } catch (e) { console.error(e); } });
+  (function urlActs() { try { const t = qs.get('tick'); if (!t || SIM) return; const ds = nowIST().date, ok = []; t.split(',').forEach(id => { if (activeItems(ds).includes(id) && !isOn(day(ds), id) && !(strict() && ds >= C.START && VERIFY[id])) { day(ds).items[id] = { v: true, ts: ts() }; ok.push(C.label(S, id, ds)); } });
+    history.replaceState(null, '', location.pathname + '#today'); if (ok.length) setTimeout(() => toast('Ticked: ' + ok.join(', ')), 400); else setTimeout(() => toast('That one needs proof in the app (timer or activity).'), 400); } catch (e) { } })();
   save(false); render(); fab(); Sync.now();
   window.VIKRAM = { parseCSV, Out, S: () => S, merge, score, streakInfo, activeItems, dayType, blocksFor, xp };
 })();
