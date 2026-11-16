@@ -250,7 +250,7 @@
       if (k === 'wiki' || k === 'gita' || k === 'fr' || k === 'en') { it = lv ? lv(k) : null; if (!it) k = k === 'fr' ? 'frb' : k === 'en' ? 'word' : 'card'; }
       if (k === 'q') { if (typeof VK_PRACTICE === 'undefined') k = 'card'; else { it = VK_PRACTICE.one(); this.qmap[n] = it; } }
       if (k === 'chess') { if (typeof VK_PUZZLES === 'undefined') k = 'card'; else { const P = VK_PUZZLES.mixed, puz = S.chess.puz || {}, open = P.filter(p => !puz[p.id]); it = (open.length ? open : P)[Math.floor(n / 24) % (open.length || P.length)]; this.qmap[n] = it; } }
-      if (k === 'story') { const id = Story.pick(), s = SER(id), r = stRec(id); it = { id, s, r }; }
+      if (k === 'story') { const id = Story.pickAny(), s = SER(id), r = stRec(id); it = { id, s, r }; }
       if (k === 'word') { const A = allWords(); it = A[(n * 13 + 5) % A.length]; }
       if (k === 'frb') { const all = VK_FRENCH.UNITS.flatMap(u => u.w); it = all[(n * 7 + 3) % all.length]; }
       if (k === 'card') { const P = feedPool(), si = LS.get('vikram_feed_s', Math.floor(Math.random() * P.length)); LS.set('vikram_feed_s', (si + 1) % P.length); it = P[si % P.length]; }
@@ -273,7 +273,7 @@
       if (k === 'q') return this.wrap('q', n, this.top('q'), `<div class="eyebrow">Solve it · ${esc(it.t)}</div>${it.ctx || ''}<h2>${esc(it.q)}</h2><div class="opts">${it.opts.map((o, i) => `<button class="opt" data-act="r-opt" data-i="${i}">${esc(o)}</button>`).join('')}</div><div class="rtxt rhide">${esc(it.exp)}</div>`, '<span class="rsrc">fresh question, computed answer</span>');
       if (k === 'chess') return this.wrap('chess', n, this.top('chess'), `<div class="eyebrow">Chess puzzle · rated ${it.r}</div><p class="kmsg" id="kMsg${n}"></p><div class="rboard"></div><div class="row"><button class="btn sm ghost" data-act="r-hint">Hint</button><button class="btn sm ghost" data-act="r-sol">Solution</button></div>`, '<span class="rsrc">Lichess puzzle · CC0</span>');
       if (k === 'story') { const { s, r } = it, im = VK_STORIES.IMG && VK_STORIES.IMG[s.cover];
-        return this.wrap('story', n, this.top('story', im ? 'stories/img/' + s.cover + '.jpg' : '', s.t), `<div class="eyebrow">Story series${r.max >= 0 && r.n ? ` · card ${Math.min(r.i + 1, r.n)} of ${r.n}` : ''}</div><h2>${esc(s.t)}</h2><div class="rtxt">${esc(s.sub)}. Swipe through it with maps and pictures, one short card at a time.</div><div class="row"><button class="btn" data-act="s-open" data-id="${s.id}">${r.max >= 0 ? 'Continue' : 'Start'} ▶</button></div>`, '<button class="rlink" data-act="r-stories">All series ›</button>'); }
+        return this.wrap('story', n, this.top('story', im ? 'stories/img/' + s.cover + '.jpg' : '', s.t), `<div class="eyebrow">Story series${r.max >= 0 && r.n ? ` · card ${Math.min(r.i + 1, r.n)} of ${r.n}` : ''}</div><h2>${esc(s.t)}</h2><div class="rtxt">${esc(s.sub)}. Swipe through it with maps and pictures, one short card at a time.</div><div class="row"><button class="btn" data-act="s-open" data-id="${esc(s.id)}">${r.max >= 0 ? 'Continue' : 'Start'} ▶</button></div>`, '<button class="rlink" data-act="r-stories">All series ›</button><button class="rlink" data-act="s-endless">∞ Endless</button>'); }
       return '';
     },
     add(k) { const box = $('#reels'); if (!box) return; let h = ''; for (let i = 0; i < k; i++) { const n = this.n0 + this.items.length; this.items.push(n); h += this.make(n); } box.insertAdjacentHTML('beforeend', h); $$('.reel:not([data-o])', box).forEach(el => { el.dataset.o = 1; this.io && this.io.observe(el); }); },
@@ -361,7 +361,7 @@
     <div class="card"><h3>Install on phone</h3><ol class="plain small"><li>Open your Vikram link in Chrome (Android) or Safari (iPhone).</li><li>Android: menu ⋮ → <b>Add to Home screen</b>. iPhone: Share → <b>Add to Home Screen</b>.</li><li>Put it where Instagram was. Move Instagram to the last screen and set a 20-minute daily limit (Digital Wellbeing / Screen Time).</li></ol></div>
     <div class="card"><h3>Backup</h3><div class="row"><button class="btn" data-act="export">Export backup</button><label class="btn ghost">Import<input type="file" id="importFile" accept="application/json" hidden></label></div></div>
     <div class="card"><h3>Theme</h3><div class="row"><button class="btn ghost" data-act="theme" data-v="light">Light</button><button class="btn ghost" data-act="theme" data-v="dark">Dark</button><button class="btn ghost" data-act="theme" data-v="auto">Auto</button></div></div>
-    <p class="muted small center">VIKRAM · built for Aryan · <a href="docs/PRD.html">Product case study</a></p>`;
+    <p class="muted small center">VIKRAM · built for Aryan · <a href="docs/PRD.html">Product case study</a> · <a href="docs/MAINTENANCE.html">If something breaks: maintenance guide</a></p>`;
   }
 
   // ================= bindings =================
@@ -394,6 +394,8 @@
     if (act === 'go-seasons') return go('seasons');
     if (act === 'urge') { const d = day(ds); d.urges = { n: ((d.urges && d.urges.n) || 0) + 1, ts: ts() }; save(); go('feed'); toast('Urge noticed. Swipe these instead.'); }
     if (act === 's-open') Story.open(a.dataset.id);
+    if (act === 's-wiki') Story.open(wid(a.dataset.t));
+    if (act === 's-endless') Endless.open();
     if (act && act.startsWith('r-')) return Reels.act(act, a);
     if (act === 'go') { if (a.dataset.k) LTAB = a.dataset.k; go(a.dataset.to); }
     if (['focus', 'pledge', 'pledge1', 'pledge-edit', 'r-wk', 'r-save', 'r-paid', 'r-copy', 'r-send', 'a-save'].includes(act)) Acct.act(act, a);
@@ -954,22 +956,66 @@
   window.VK_STORY_LOAD = (id, d) => { STDATA[id] = d; (STWAIT[id] || []).forEach(f => f(true)); delete STWAIT[id]; };
   function loadScript(src, ok, bad) { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => { s.remove(); bad && bad(); }; document.head.appendChild(s); }
   function loadStory(id, cb) {
+    if (isW(id)) return wikiLoad(id, cb);
     const need = () => { if (STDATA[id]) return cb(true); if (STWAIT[id]) return STWAIT[id].push(cb); STWAIT[id] = [cb]; loadScript('stories/' + id + '.js', null, () => { (STWAIT[id] || []).forEach(f => f(false)); delete STWAIT[id]; }); };
     if (typeof VK_LAND === 'undefined') loadScript('js/land.js', need, () => need()); else need();
   }
-  const SER = id => VK_STORIES.SERIES.find(s => s.id === id);
+  // ---- endless stories: when the hand-written series run out (or any time), any Wikipedia article becomes a swipe series.
+  // 150 starting topics, a "related" chain after every series and a search box: this part cannot run out. Text is Wikipedia's (CC BY-SA), shown with a link.
+  const WTOPICS = ['Maurya Empire', 'Ashoka', 'Chanakya', 'Gupta Empire', 'Chola dynasty', 'Vijayanagara Empire', 'Maratha Empire', 'Shivaji', 'Indus Valley Civilisation', 'Vedic period', 'Gautama Buddha', 'Mahavira', 'Delhi Sultanate', 'Akbar', 'Aurangzeb', 'Sikh Empire', 'Ranjit Singh', 'East India Company', 'Battle of Plassey', 'Indian Rebellion of 1857', 'Partition of India', 'B. R. Ambedkar', 'Subhas Chandra Bose', 'Vallabhbhai Patel', 'Jawaharlal Nehru', 'Bhagat Singh', 'Rani of Jhansi', 'Tipu Sultan', 'Rajaraja I', 'Harsha', 'Nalanda mahavihara', 'Silk Road', 'Indo-Pakistani war of 1971', 'The Emergency (India)', 'Green Revolution in India', '1991 Indian economic crisis', 'Indian Space Research Organisation', 'Roman Republic', 'Julius Caesar', 'Augustus', 'Fall of the Western Roman Empire', 'Byzantine Empire', 'Ancient Egypt', 'Cleopatra', 'Achaemenid Empire', 'Cyrus the Great', 'Battle of Thermopylae', 'Peloponnesian War', 'Socrates', 'Aristotle', 'Hannibal', 'Punic Wars', 'Qin Shi Huang', 'Han dynasty', 'Tang dynasty', 'Mongol Empire', 'Genghis Khan', 'Ming dynasty', 'Zheng He', 'Opium Wars', 'Meiji Restoration', 'Tokugawa shogunate', 'Ottoman Empire', 'Suleiman the Magnificent', 'Fall of Constantinople', 'Islamic Golden Age', 'Crusades', 'Saladin', 'Black Death', 'Hundred Years\' War', 'Joan of Arc', 'Renaissance', 'Leonardo da Vinci', 'Printing press', 'Reformation', 'Age of Discovery', 'Christopher Columbus', 'Vasco da Gama', 'Aztec Empire', 'Inca Empire', 'Spanish Armada', 'Thirty Years\' War', 'Scientific Revolution', 'Isaac Newton', 'Galileo Galilei', 'Age of Enlightenment', 'American Revolution', 'French Revolution', 'Napoleon', 'Battle of Waterloo', 'Industrial Revolution', 'Atlantic slave trade', 'Haitian Revolution', 'Simón Bolívar', 'American Civil War', 'Abraham Lincoln', 'Unification of Germany', 'Otto von Bismarck', 'Scramble for Africa', 'Russian Revolution', 'World War I', 'Treaty of Versailles', 'Great Depression', 'Spanish Civil War', 'Winston Churchill', 'Manhattan Project', 'Battle of Stalingrad', 'Chinese Communist Revolution', 'Mao Zedong', 'Korean War', 'Cuban Missile Crisis', 'Vietnam War', 'Space Race', 'Apollo 11', 'Fall of the Berlin Wall', 'Dissolution of the Soviet Union', 'Nelson Mandela', 'Apartheid', 'Iranian Revolution', 'Suez Crisis', 'Bretton Woods system', '2008 financial crisis', 'Dutch East India Company', 'Tulip mania', 'South Sea Company', 'Medici family', 'History of banking', 'Standard Oil', 'History of the Internet', 'Alan Turing', 'Marie Curie', 'Charles Darwin', 'Louis Pasteur', 'Discovery of penicillin', 'Human Genome Project', 'Srinivasa Ramanujan', 'C. V. Raman', 'Homi J. Bhabha', 'Stoicism', 'Marcus Aurelius', 'Confucius', 'Sun Tzu', 'Niccolò Machiavelli', 'Adi Shankara', 'Swami Vivekananda', 'Kabir', 'Guru Nanak', 'Rabindranath Tagore', 'Olympic Games', 'History of chess'];
+  const wid = t => 'w:' + t, isW = id => String(id).indexOf('w:') === 0;
+  const WAPI = 'https://en.wikipedia.org/w/api.php?format=json&origin=*&action=query&redirects=1&';
+  const wjson = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+  function wikiBuild(title, cb) {
+    Promise.all([wjson(WAPI + 'prop=extracts%7Cpageimages&explaintext=1&exsectionformat=wiki&piprop=thumbnail&pithumbsize=900&titles=' + encodeURIComponent(title)),
+      wjson(WAPI + 'generator=images&gimlimit=40&prop=imageinfo&iiprop=url%7Cmime&iiurlwidth=900&titles=' + encodeURIComponent(title))]).then(([d, im]) => {
+      const pg = d && d.query && Object.values(d.query.pages)[0]; if (!pg || !pg.extract || pg.extract.length < 400) return cb(null);
+      const imgs = im && im.query ? Object.values(im.query.pages).map(p => p.imageinfo && p.imageinfo[0] && /jpe?g|png/.test(p.imageinfo[0].mime) && !/icon|logo|flag|symbol|commons-|wiki|edit-|question|ambox|padlock|map|locator|coat of arms|signature|\.svg/i.test(p.title) ? [p.imageinfo[0].thumburl, p.imageinfo[0].descriptionurl] : null).filter(Boolean) : [];
+      const lead = pg.thumbnail ? [pg.thumbnail.source, 'https://en.wikipedia.org/wiki/' + encodeURIComponent(pg.title.replace(/ /g, '_'))] : imgs.shift();
+      const secs = [{ lvl: 2, t: pg.title, x: [] }]; pg.extract.split(/\n/).forEach(l => { const m = l.match(/^(={2,})\s*(.+?)\s*\1\s*$/); if (m) secs.push({ lvl: m[1].length, t: m[2], x: [] }); else if (l.trim()) secs[secs.length - 1].x.push(l.trim()); });
+      const cards = [], slug = encodeURIComponent(pg.title.replace(/ /g, '_')); let skip = false, ch = '', ii = 0;
+      for (const s of secs) { if (s.lvl === 2) { skip = /^(See also|References|Notes|Further reading|External links|Bibliography|Sources|Citations|Gallery|Footnotes|Works cited|Explanatory notes|Notes and references|In popular culture|Popular culture|Filmography|Discography|Legacy and honours|Honours|Awards)$/i.test(s.t); ch = s.t; } if (skip || !s.x.length) continue;
+        const chunks = []; let cur = ''; s.x.flatMap(p => p.length > 520 ? p.split(/(?<=[.!?])\s+(?=[A-Z"“(\d])/) : [p]).forEach(t => { if (cur && (cur + ' ' + t).length > 520) { chunks.push(cur); cur = t; } else cur = cur ? cur + ' ' + t : t; }); if (cur) chunks.push(cur);
+        chunks.forEach((x, i) => { const first = !cards.length || cards[cards.length - 1]._ch !== ch, c = { t: s.t, x, tag: 'fact', w: [slug], _ch: ch }; if (first) { c.ch = ch === pg.title ? 'Overview' : ch; const pic = cards.length ? imgs[ii++] : lead; if (pic) { c.wimg = pic[0]; c.wsrc = pic[1]; } } cards.push(c); });
+        if (cards.length >= 70) break; }
+      if (cards.length < 3) return cb(null); cards.forEach((c, i) => { delete c._ch; if (!c.wimg && i && cards[i - 1].wimg) { c.wimg = cards[i - 1].wimg; c.wsrc = cards[i - 1].wsrc; } }); cards.title = pg.title; cb(cards, pg.title);
+    });
+  }
+  function wikiLoad(id, cb) {
+    if (STDATA[id]) return cb(true); const cache = LS.get('vikram_wst', {}); if (cache[id]) { STDATA[id] = cache[id].c; return cb(true); }
+    if (!navigator.onLine) return cb(false);
+    wikiBuild(id.slice(2), cards => { if (!cards) return cb(false); STDATA[id] = cards; const c = LS.get('vikram_wst', {}); c[id] = { c: cards, ts: ts() }; const ks = Object.keys(c).sort((a, b) => c[b].ts - c[a].ts); ks.slice(3).forEach(k => delete c[k]); if (!LS.set('vikram_wst', c)) LS.set('vikram_wst', {}); cb(true); });
+  }
+  const Endless = {
+    current() { return Object.keys(S.stories).filter(k => isW(k) && !S.stories[k].done && S.stories[k].max >= 0).sort((a, b) => (S.stories[b].ts || 0) - (S.stories[a].ts || 0))[0]; },
+    fresh(n) { const off = (diffDays('2026-11-16', nowIST().date) * 3 % WTOPICS.length + WTOPICS.length) % WTOPICS.length, out = []; for (let i = 0; i < WTOPICS.length && out.length < n; i++) { const t = WTOPICS[(off + i) % WTOPICS.length]; if (!S.stories[wid(t)]) out.push(t); } return out.length ? out : WTOPICS.slice(off, off + n); },
+    next() { return this.current() || wid(this.fresh(1)[0]); },
+    read() { return Object.keys(S.stories).filter(k => isW(k) && S.stories[k].done).length; },
+    open() { const cur = this.current();
+      ov(`<div class="quizbox"><div class="row-between"><span class="eyebrow">Endless history · ${this.read()} finished</span><button class="btn sm ghost" id="eX">✕</button></div><h2 class="qq">Pick anything. It becomes a story.</h2><p class="small muted">VIKRAM turns any Wikipedia article into a swipe series with chapters and pictures. Finish one and it offers related ones, so this never runs out.</p>
+        ${cur ? `<button class="stgo" data-act="s-open" data-id="${esc(cur)}"><b>Continue: ${esc(cur.slice(2))}</b><small>card ${Math.min((S.stories[cur].i || 0) + 1, S.stories[cur].n || 1)} of ${S.stories[cur].n || '?'}</small></button>` : ''}
+        <div class="eyebrow mt">Suggested today</div><div class="chips">${this.fresh(10).map(t => `<button class="chip" data-act="s-wiki" data-t="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+        <div class="row xs"><input id="eQ" placeholder="Or type any topic: Chanakya, Suez Crisis, Tata Group…"><button class="btn sm" id="eGo">Make the story</button></div>
+        <p class="small muted">Needs internet to build a new series; the three most recent stay saved for offline. Text from Wikipedia (CC BY-SA), written by volunteers: check sources for anything important.</p></div>`);
+      $('#eX').onclick = ovClose; const go = () => { const q = $('#eQ').value.trim(); if (!q) return; toast('Finding it…'); wjson(WAPI + 'list=search&srlimit=1&srnamespace=0&srsearch=' + encodeURIComponent(q)).then(r => { const t = r && r.query && r.query.search[0] && r.query.search[0].title; if (!t) return toast(navigator.onLine ? 'Nothing found for that.' : 'You are offline.'); Story.open(wid(t)); }); };
+      $('#eGo').onclick = go; $('#eQ').onkeydown = e => { if (e.key === 'Enter') go(); };
+    }
+  };
+  const SER = id => VK_STORIES.SERIES.find(s => s.id === id) || (isW(id) ? { id, t: (STDATA[id] && STDATA[id].title) || id.slice(2), sub: 'From Wikipedia, as a swipe series', span: 20, land: '', color: '#5b4b3a', cover: '', wiki: true, primary: [[id.slice(2) + ' on Wikipedia', 'https://en.wikipedia.org/wiki/' + encodeURIComponent(id.slice(2).replace(/ /g, '_'))]] } : null);
   const stRec = id => S.stories[id] || { i: 0, max: -1 };
   const Story = {
+    pickAny() { const b = VK_STORIES.SERIES.find(s => !stRec(s.id).done); const w = Endless.current(); return w && (!b || (S.stories[w].ts || 0) > ((S.stories[b.id] || {}).ts || 0)) ? w : b ? this.pick() : Endless.next(); },
     pick() { const prog = VK_STORIES.SERIES.map(s => ({ s, r: stRec(s.id) })); const cur = prog.filter(x => x.r.max >= 0 && !x.r.done).sort((a, b) => (b.r.ts || 0) - (a.r.ts || 0))[0]; return (cur || prog.find(x => !x.r.done) || prog[0]).s.id; },
     shelf() {
       const nx = this.pick(), s = SER(nx), r = stRec(nx);
       return `<div class="stshelf">${VK_STORIES.SERIES.map(x => { const rr = stRec(x.id), im = VK_STORIES.IMG[x.cover]; const pct = rr.done ? 100 : rr.n ? Math.round(100 * (rr.max + 1) / rr.n) : 0;
         return `<button class="stp" data-act="s-open" data-id="${x.id}" style="--c:${x.color};--p:${pct}%;${im ? `background-image:linear-gradient(180deg,#0000 35%,#000d),url(stories/img/${x.cover}.jpg)` : ''}"><span class="stt">${esc(x.t)}</span><span class="sts">${esc(x.sub)}</span><span class="stbar"><i></i></span><span class="stn">${rr.done ? '✓ finished' : rr.max >= 0 ? `${rr.max + 1}/${rr.n || x.n || ''} read` : 'new'}</span></button>`; }).join('')}</div>
-        <button class="stgo" data-act="s-open" data-id="${nx}"><b>${r.max >= 0 ? 'Continue' : 'Start'}: ${esc(s.t)}</b><small>${r.max >= 0 && r.n ? `card ${Math.min(r.i + 1, r.n)} of ${r.n} · ` : ''}swipe stories instead of reels</small></button>`;
+        <button class="stgo" data-act="s-open" data-id="${nx}"><b>${r.max >= 0 ? 'Continue' : 'Start'}: ${esc(s.t)}</b><small>${r.max >= 0 && r.n ? `card ${Math.min(r.i + 1, r.n)} of ${r.n} · ` : ''}swipe stories instead of reels</small></button>
+        <button class="stgo endl" data-act="s-endless"><b>∞ Endless history</b><small>${Endless.current() ? 'Continue: ' + esc(Endless.current().slice(2)) + ' · ' : ''}any topic becomes a story · ${Endless.read()} finished</small></button>`;
     },
     open(id, at) {
       ov(`<div class="story"><p class="muted center" style="margin-top:40vh">Loading…</p></div>`); $('#overlay').classList.add('full', 'dark');
-      loadStory(id, ok => { if (!ok) { ov(`<div class="quizbox"><p>This series isn't saved on this device yet. Open it once while online.</p><button class="btn" id="sX">Close</button></div>`); $('#sX').onclick = () => { $('#overlay').classList.remove('dark'); ovClose(); }; return; }
+      loadStory(id, ok => { if (!ok) { ov(`<div class="quizbox"><p>${isW(id) ? (navigator.onLine ? 'Wikipedia has too little on "' + esc(id.slice(2)) + '" to make a story. Try another topic.' : 'A new story needs internet. Your saved ones still open.') : 'This series isn\'t saved on this device yet. Open it once while online.'}</p><button class="btn" id="sX">Close</button></div>`); $('#sX').onclick = () => { $('#overlay').classList.remove('dark'); ovClose(); }; return; }
         const C = STDATA[id], r = stRec(id); this.id = id; this.cards = C; this.i = at != null ? at : (r.done ? 0 : Math.min(r.i || 0, C.length - 1)); this.prevLL = null; this.buildMap(); this.show(); });
     },
     chapterOf(i) { let s = i; while (s > 0 && !this.cards[s].ch) s--; let e = i + 1; while (e < this.cards.length && !this.cards[e].ch) e++; return { s, e, t: this.cards[s].ch || '' }; },
@@ -1001,11 +1047,12 @@
       const html = `<div class="story" style="--c:${ser.color}">
         <div class="sbars">${C.slice(ch.s, ch.e).map((x, j) => `<i class="${ch.s + j < this.i ? 'full' : ch.s + j === this.i ? 'cur' : ''}"></i>`).join('')}</div>
         <div class="shead"><div><b>${esc(ser.t)}</b><small>${esc(ch.t)} · ${this.i + 1}/${C.length}</small></div><button class="sx" id="sX" aria-label="Close">✕</button></div>
-        <div class="svis ${im ? 'hasimg' : ''}">${im ? `<img src="stories/img/${c.img}.jpg" alt="${esc(im.alt || c.t)}" loading="eager"><div class="minimap">${this.mapSvg(c)}</div>` : this.mapSvg(c)}</div>
+        <div class="svis ${im || c.wimg ? 'hasimg' : ''}">${im ? `<img src="stories/img/${c.img}.jpg" alt="${esc(im.alt || c.t)}" loading="eager"><div class="minimap">${this.mapSvg(c)}</div>` : c.wimg ? `<img src="${esc(c.wimg)}" alt="${esc(c.t)}" loading="eager" onerror="this.parentNode.classList.add('wpanel');this.remove()">` : ser.wiki ? `<div class="wpanel"><span>${esc((c.ch || ch.t || ser.t).slice(0, 60))}</span></div>` : this.mapSvg(c)}</div>
+        ${c.wimg ? `<a class="scred" href="${esc(c.wsrc || '#')}" target="_blank" rel="noopener">Image: Wikimedia Commons (tap for author and licence)</a>` : ''}
         ${im ? `<a class="scred" href="${esc(im.page)}" target="_blank" rel="noopener">Image: ${esc(im.by)} · ${esc(im.lic)} · Wikimedia Commons</a>` : ''}
         <div class="sbody" id="sBody"><div class="smeta"><span class="sy">${esc(c.y || '')}</span>${c.pl ? `<span class="spl">${esc(c.pl)}</span>` : ''}<span class="stag t-${c.tag}" title="${esc(tg[1])}">${tg[0]}</span></div>
           <h2>${esc(c.t)}</h2>${c.x.split(/\n\n+/).map(t => `<p>${esc(t)}</p>`).join('')}
-          <div class="ssrc">${(c.w || []).map(w => `<a href="https://en.wikipedia.org/wiki/${w}" target="_blank" rel="noopener" ${EXT.acts['x-open'] ? 'data-act="x-open" data-t="' + esc(decodeURIComponent(w)) + '"' : ''}>${esc(decodeURIComponent(w).replace(/_/g, ' '))} ›</a>`).join('')}</div></div>
+          <div class="ssrc">${(c.w || []).map(w => `<a href="https://en.wikipedia.org/wiki/${w}" target="_blank" rel="noopener" ${EXT.acts['x-open'] ? 'data-act="x-open" data-t="' + esc(decodeURIComponent(w)) + '"' : ''}>${esc(decodeURIComponent(w).replace(/_/g, ' '))} ›</a>`).join('')}${ser.wiki ? '<small class="muted"> Text: Wikipedia, CC BY-SA</small>' : ''}</div></div>
         <div class="snav"><button id="sPrev" aria-label="Previous">‹</button><span class="small">scroll to read · tap right for next</span><button id="sNext" aria-label="Next">›</button></div></div>`;
       const o = $('#overlay'); o.innerHTML = html; o.classList.add('show', 'full', 'dark');
       const svg = o.querySelector('.svis svg'); this.animate(svg, c);
@@ -1040,10 +1087,12 @@
       box.querySelector('#sqSkip').onclick = () => { this.answered = true; this.next(); };
     },
     end() {
-      const ser = SER(this.id), r = stRec(this.id), nx = VK_STORIES.SERIES.find(s => !stRec(s.id).done && s.id !== this.id);
+      const ser = SER(this.id), r = stRec(this.id), bn = VK_STORIES.SERIES.find(s => !stRec(s.id).done && s.id !== this.id), nx = ser.wiki || !bn ? SER(wid(Endless.fresh(1)[0])) : bn, title = this.id.slice(2);
       ov(`<div class="quizbox center"><div class="eyebrow">Series complete</div><h2>${esc(ser.t)} ✓</h2><p class="muted">${this.cards.length} cards${r.qn ? ` · quick checks ${r.qok || 0}/${r.qn}` : ''}</p>
         ${ser.primary.length ? `<div class="card" style="text-align:left"><h3>Read the originals</h3>${ser.primary.map(([n, u]) => `<a class="lnk" href="${u}" target="_blank" rel="noopener">${esc(n)} ↗</a><br>`).join('')}</div>` : ''}
-        <div class="row" style="justify-content:center">${nx ? `<button class="btn" id="sN">Next series: ${esc(nx.t)}</button>` : ''}<button class="btn ghost" id="sC">Close</button></div></div>`);
+        <div class="row" style="justify-content:center">${nx ? `<button class="btn" id="sN">Next series: ${esc(nx.t)}</button>` : ''}<button class="btn ghost" id="sC">Close</button></div>
+        <div class="eyebrow mt">Keep going · related</div><div class="chips" id="sRel"><button class="chip" data-act="s-endless">∞ Endless history</button></div></div>`);
+      if (navigator.onLine) wjson(WAPI + 'list=search&srnamespace=0&srlimit=8&srsearch=' + encodeURIComponent('morelike:' + (ser.wiki ? title : ser.t))).then(d => { const el = $('#sRel'); if (!el || !d || !d.query) return; el.insertAdjacentHTML('afterbegin', d.query.search.filter(x => !/^List of|^Timeline of|\(disambiguation\)/.test(x.title) && !S.stories[wid(x.title)]).slice(0, 6).map(x => `<button class="chip" data-act="s-wiki" data-t="${esc(x.title)}">${esc(x.title)}</button>`).join('')); });
       $('#overlay').classList.remove('dark');
       if (nx) $('#sN').onclick = () => this.open(nx.id, 0); $('#sC').onclick = ovClose;
     }

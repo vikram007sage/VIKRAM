@@ -351,13 +351,36 @@ var VK_CONTENT = (function () {
   const tm = x => { const p = String(x).split(':').map(Number); return (p[0] || 0) * 60 + (p[1] || 0); };
   const hm = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
   const HB = {}; HABITS.forEach(h => HB[h.id] = h);
+  const WV = { key: '', list: null };
   const plus = (ds, n) => { const d = new Date(ds + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const eng = {
     START, tm, hm,
     live: (h, ds) => !!h && h.start <= (ds < START ? START : ds),
     habit(S, id) { if (HB[id]) return HB[id]; const m = S && S.my && S.my.habits && S.my.habits[id]; return m ? { id, t: m.t, min: m.t, start: '2000-01-01', cat: 'my' } : undefined; },
-    dayTypeOf(st, ds) { const o = st && st.dayType && st.dayType[ds], v = o && o.v; return v && SCHEDULES[v] ? v : api.defaultDayType(ds); },
-    blocksOf(st, ds) { const d = st && st.dayBlocks && st.dayBlocks[ds]; if (d && d.list && d.list.length) return d.list; const t = eng.dayTypeOf(st, ds), e = st && st.blocks && st.blocks[t]; return e && e.list && e.list.length ? e.list : SCHEDULES[t].blocks; },
+    // ---- class timetable: settings.timetable = { days: { 1: [{ s, e, t, kind }], ... 6: [...] }, from, to, remind, ts } (0 = Sunday)
+    // null = no timetable for this date; [] = term day without classes; list = that weekday's classes
+    ttOn(st, ds) { const tt = st && st.timetable; if (!tt || !tt.days) return null; if ((tt.from && ds < tt.from) || (tt.to && ds > tt.to)) return null;
+      const any = Object.keys(tt.days).some(k => (tt.days[k] || []).length); if (!any) return null;
+      return (tt.days[new Date(ds + 'T00:00:00Z').getUTCDay()] || []).filter(x => x && /^\d\d:\d\d$/.test(x.s) && /^\d\d:\d\d$/.test(x.e) && tm(x.e) > tm(x.s)).sort((a, b) => tm(a.s) - tm(b.s)); },
+    dayTypeOf(st, ds) { const o = st && st.dayType && st.dayType[ds], v = o && o.v; if (v && SCHEDULES[v]) return v;
+      if (api.seasonAt(ds).id === 'placement') { const tt = eng.ttOn(st, ds), wd = new Date(ds + 'T00:00:00Z').getUTCDay(); if (tt && tt.length) return 'class'; if (tt && wd !== 0) return 'study'; }
+      return api.defaultDayType(ds); },
+    // put the weekday's real classes into the class-day template: placeholders ("Classes", "Lab") go, every other block is trimmed around the classes, gaps become free slots
+    weave(base, list, remind) {
+      const sub = (iv, cuts) => { let out = [iv]; cuts.forEach(c => { out = out.flatMap(([a, b]) => c[1] <= a || c[0] >= b ? [[a, b]] : [[a, Math.min(b, c[0])], [Math.max(a, c[1]), b]].filter(x => x[1] - x[0] > 0)); }); return out; };
+      const cl = list.map(x => { const lab = x.kind === 'lab' || /\blab\b|practical/i.test(x.t || ''); return { s: x.s, e: x.e, t: x.t || (lab ? 'Lab' : 'Class'), k: lab ? 'lab' : 'class', items: [], tt: 1, nudge: (lab ? 'Lab now: ' : 'Class now: ') + (x.t || ''), mute: remind === false }; });
+      const cuts = cl.map(c => [tm(c.s), tm(c.e)]), out = cl.slice(), holes = [];
+      base.forEach(b => { const a = tm(b.s), z = tm(b.e); if (z <= a) return out.push(b); // overnight block (sleep) stays
+        if (b.k === 'class' || b.k === 'lab') return holes.push([a, z]);
+        const parts = sub([a, z], cuts).filter(p => p[1] - p[0] >= Math.min(10, z - a)); parts.forEach((p, i) => out.push(Object.assign({}, b, { s: hm(p[0]), e: hm(p[1]), nudge: i ? undefined : b.nudge }))); });
+      const taken = cuts.concat(out.filter(b => !b.tt && tm(b.e) > tm(b.s)).map(b => [tm(b.s), tm(b.e)]));
+      holes.forEach(h => sub(h, taken).filter(p => p[1] - p[0] >= 30).forEach(p => out.push({ s: hm(p[0]), e: hm(p[1]), t: 'Free slot · study, lab work or a walk', k: 'free', items: [], tt: 1 })));
+      const w = eng.wakeOf(base); out.sort((x, y) => ((tm(x.s) - w + 1440) % 1440) - ((tm(y.s) - w + 1440) % 1440));
+      if (base.some(b => (b.items || []).includes('noNap')) && !out.some(b => (b.items || []).includes('noNap'))) { const aft = out.find(b => b.tt && tm(b.s) >= 780) || out.find(b => b.tt); if (aft) aft.items = (aft.items || []).concat(['noNap']); }
+      return out; },
+    blocksOf(st, ds) { const d = st && st.dayBlocks && st.dayBlocks[ds]; if (d && d.list && d.list.length) return d.list; const t = eng.dayTypeOf(st, ds), e = st && st.blocks && st.blocks[t], base = e && e.list && e.list.length ? e.list : SCHEDULES[t].blocks;
+      if (t !== 'class') return base; const tt = eng.ttOn(st, ds); if (!tt || !tt.length) return base;
+      const key = ds + '|' + (st.timetable.ts || 0) + '|' + ((e && e.ts) || 0); if (WV.key !== key) { WV.key = key; WV.list = eng.weave(base, tt, st.timetable.remind); } return WV.list; },
     wakeOf(blocks) { const sl = blocks.find(b => b.k === 'sleep'); return tm(sl ? sl.e : blocks[0].s); },
     bedOf(blocks) { const sl = blocks.find(b => b.k === 'sleep'); return sl ? tm(sl.s) : null; },
     label(S, id, ds, min) { const h = eng.habit(S, id); if (!h) return id; const B = eng.blocksOf(S.settings, ds);

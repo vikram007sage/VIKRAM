@@ -1,21 +1,32 @@
 name: VIKRAM nudges
+# Why this is a loop: GitHub starts "every 15 minutes" schedules for small repos only every few hours (measured here: about every 6 hours).
+# So one run works as a shift: it checks for due reminders every 5 minutes for about 5 hours 20 minutes, then starts the next shift itself.
+# The schedule below is only the safety net that restarts the chain if a shift ever dies. Only one shift runs at a time (concurrency).
 on:
   schedule:
-    - cron: '*/15 * * * *'   # GitHub may delay scheduled runs by several minutes; exact alarms come from the calendar file
+    - cron: '7,37 * * * *'
   workflow_dispatch: {}
 permissions:
   contents: write
+  actions: write
 concurrency: { group: nudges, cancel-in-progress: false }
 jobs:
   nudge:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 'lts/*' }
       - run: npm install --omit=dev --no-audit --no-fund
-      - name: Send due nudges
+      - name: Keep the schedule alive (GitHub pauses schedules in repos with no commits for 60 days)
+        run: |
+          age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          if [ "$age" -ge 25 ]; then
+            git config user.name "vikram-bot"; git config user.email "vikram-bot@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive $(date -u +%F)" && git push || true
+          fi
+      - name: Send due nudges every 5 minutes for one shift
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
           DATA_REPO: ${{ secrets.DATA_REPO }}
@@ -26,11 +37,15 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           PARTNER_EMAIL: ${{ secrets.PARTNER_EMAIL }}
           PARTNER_NAME: ${{ secrets.PARTNER_NAME }}
-        run: node push/send.js
-      - name: Keep the schedule alive (GitHub pauses idle scheduled workflows after 60 days)
-        if: github.event_name == 'schedule'
         run: |
-          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H%M)" \< "0015" ]; then
-            git config user.name "vikram-bot"; git config user.email "vikram-bot@users.noreply.github.com"
-            git commit --allow-empty -m "keepalive $(date -u +%F)" && git push
-          fi
+          end=$(( $(date +%s) + 19200 ))
+          while [ "$(date +%s)" -lt "$end" ]; do
+            git pull -q --ff-only || true
+            node push/send.js || echo "send failed (will retry in 5 minutes)"
+            sleep 285
+          done
+      - name: Start the next shift
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run nudges.yml -R "${{ github.repository }}" --ref main || true

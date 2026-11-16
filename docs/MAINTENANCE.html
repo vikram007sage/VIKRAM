@@ -1,0 +1,639 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VIKRAM maintenance guide</title>
+<style>body{font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:920px;margin:0 auto;padding:20px 16px 60px;color:#18211d;background:#f4f0e7}h1{font-size:30px;color:#174c3c}h2{margin-top:36px;padding-top:14px;border-top:2px solid #174c3c;color:#174c3c;font-size:22px}h3{margin-top:24px;font-size:18px}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14.5px;background:#fffdf7;display:block;overflow-x:auto}th,td{border:1px solid #c9c6ba;padding:7px 9px;text-align:left;vertical-align:top}th{background:#dce9de}
+code{font:13px ui-monospace,Menlo,Consolas,monospace;background:#e9e4d6;padding:1px 5px;border-radius:5px}pre{background:#18211d;color:#e9e6dc;padding:14px;border-radius:12px;overflow-x:auto;font-size:12.5px;line-height:1.35}pre code{background:none;color:inherit;padding:0}
+a{color:#174c3c}hr{border:0;border-top:1px solid #c9c6ba;margin:28px 0}@media(prefers-color-scheme:dark){body{background:#111814;color:#e9e6dc}table{background:#18221d}th{background:#1c2b24}th,td{border-color:#2b3a32}code{background:#24332b}h1,h2,a{color:#7fc7a4}h2{border-color:#7fc7a4}}</style></head><body>
+<p><a href="../#more">← Back to VIKRAM</a></p><h1>VIKRAM maintenance guide</h1>
+<p>Version 2.1.0 · written 16 November 2026 · for Aryan, or for anyone (including a future Claude session) who has to fix VIKRAM without having built it.</p>
+<p><strong>How to use this guide.</strong> Find the symptom in section 2 and follow the fix. If you need to change something, section 4 says which file holds it. Sections 5 to 8 explain how the parts connect, so a fix in one place does not break another.</p>
+<hr />
+<h2>1. The system in one page</h2>
+<p>VIKRAM is a website with no server of its own. It has four parts.</p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Where it lives</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>The app</strong></td>
+<td>Public GitHub repo <code>vikram007sage/VIKRAM</code>, served by GitHub Pages at <code>https://vikram007sage.github.io/VIKRAM/</code></td>
+<td>Everything you see. Plain HTML, CSS and JavaScript. No build step, no framework.</td>
+</tr>
+<tr>
+<td><strong>Your data</strong></td>
+<td>Browser storage on each device, plus one file <code>state.json</code> in the private repo <code>vikram-data</code></td>
+<td>Ticks, tasks, focus sessions, settings, timetable, stories read.</td>
+</tr>
+<tr>
+<td><strong>The reminder robot</strong></td>
+<td>GitHub Action <code>.github/workflows/nudges.yml</code> in the app repo, running <code>push/send.js</code></td>
+<td>Reads <code>state.json</code>, sends push notifications, refreshes the phone widgets, sends the weekly email.</td>
+</tr>
+<tr>
+<td><strong>Outside services</strong></td>
+<td>Wikipedia, Tatoeba, Datamuse, dictionaryapi.dev, Lichess (links), Gmail SMTP</td>
+<td>Fresh content and email. All optional: if one is down the app still works.</td>
+</tr>
+</tbody>
+</table>
+<pre><code> Phone / laptop browser                         GitHub
+┌──────────────────────────┐   sync (token)   ┌────────────────────────────┐
+│ index.html + js/*.js     │◄────────────────►│ vikram-data (private)      │
+│ localStorage             │                  │  state.json                │
+│  vikram_state_v1         │                  │  push-log.json             │
+│ service worker (sw.js)   │                  │  snapshots/YYYY-MM-DD.json │
+└───────▲──────────────────┘                  └───────────▲────────────────┘
+        │ web push                                        │ reads state, writes log
+        │                                     ┌───────────┴────────────────┐
+        └─────────────────────────────────────│ VIKRAM repo (public)       │
+                                              │  GitHub Pages = the app    │
+                                              │  Action nudges.yml         │
+                                              │   → node push/send.js      │
+                                              └────────────────────────────┘
+</code></pre>
+<p><strong>The copy on the PC</strong> (<code>HARD SKILLS/VIKRAM/</code>) is a backup of the code plus two private things that are never uploaded: <code>js/personal.js</code> and <code>_PRIVATE_DO_NOT_UPLOAD/</code> (which holds <code>vapid-keys.txt</code>). It is not a git folder.</p>
+<hr />
+<h2>2. Something is wrong: symptom → cause → fix</h2>
+<p>Start with <strong>More → System health → Check now</strong> in the app. It tests sync, push, the reminder robot, the weekly email, storage and snapshots, and names what failed.</p>
+<h3>Reminders and widgets</h3>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Likely cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No reminders on any device</td>
+<td>The Action stopped</td>
+<td>GitHub → VIKRAM repo → <strong>Actions</strong> → "VIKRAM nudges". If it says disabled, click <strong>Enable workflow</strong>, then <strong>Run workflow</strong>. See 6.2.</td>
+</tr>
+<tr>
+<td>Action runs but fails (red ✗)</td>
+<td><code>DATA_TOKEN</code> expired or wrong</td>
+<td>Make a new fine-grained token (section 7.1) and update the <code>DATA_TOKEN</code> secret.</td>
+</tr>
+<tr>
+<td>Action is green but nothing arrives</td>
+<td>This device is not subscribed, or the subscription died</td>
+<td>In the app: More → <strong>Enable push on this device</strong>, then wait for a sync. On Android also check that Chrome/VIKRAM notifications are allowed and battery saver is not blocking Chrome.</td>
+</tr>
+<tr>
+<td>Reminders arrive late</td>
+<td>Normal up to about 5 minutes (the robot checks every 5 minutes)</td>
+<td>Nothing. For exact alarms use More → Calendar alarms.</td>
+</tr>
+<tr>
+<td>Reminders come at the old times after a schedule change</td>
+<td>The robot reads <code>state.json</code>; the phone has not synced</td>
+<td>Open the app once online (sync dot green). Changes apply within about 5 minutes.</td>
+</tr>
+<tr>
+<td>Phone widgets (pinned notifications) missing</td>
+<td>Swiped away, or toggles off, or notifications not allowed</td>
+<td>They return at the next block start. Check More → Phone widgets toggles. "Show them now" forces them.</td>
+</tr>
+<tr>
+<td>"Done ✓" on the widget does nothing</td>
+<td>That habit needs proof (timer or activity) in strict mode</td>
+<td>Open the app and use the timer, or switch strict mode off in More → Accountability.</td>
+</tr>
+<tr>
+<td>Weekly email never arrives</td>
+<td><code>SMTP_USER</code> / <code>SMTP_PASS</code> secrets missing, or the Gmail app password was revoked (it dies when the Google password changes)</td>
+<td>Section 7.3.</td>
+</tr>
+</tbody>
+</table>
+<h3>App and data</h3>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Likely cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App shows an old version after an update</td>
+<td>The service worker serves the cached copy first</td>
+<td>Open the app, close it fully, open again. If still old: browser → Site settings → Clear storage for the site <strong>only after</strong> checking that sync is green (your data is then pulled back from <code>vikram-data</code>).</td>
+</tr>
+<tr>
+<td>Blank or broken page after a code change</td>
+<td>JavaScript error</td>
+<td>Open on a laptop, press F12 → Console, read the red line: it names the file and line. Revert the last commit if needed (section 9.4).</td>
+</tr>
+<tr>
+<td>Sync dot red, "GitHub 401"</td>
+<td>Token expired</td>
+<td>Section 7.1, then More → Sync → paste new token → Save &amp; sync now. Do it on every device.</td>
+</tr>
+<tr>
+<td>Sync dot red, "GitHub 404"</td>
+<td>Wrong username or repo name in More → Sync, or the token does not cover <code>vikram-data</code></td>
+<td>Fix the fields; recreate the token with access to that repo.</td>
+</tr>
+<tr>
+<td>Sync dot red, "GitHub write 409/422" repeatedly</td>
+<td>Two devices writing at once; it retries three times</td>
+<td>Usually clears on the next sync. If stuck, press Save &amp; sync now on one device, then the other.</td>
+</tr>
+<tr>
+<td>Data looks wrong or lost on one device</td>
+<td>That device has not synced, or a bad merge</td>
+<td>Open the other device and sync. Worst case restore a snapshot (section 9.3).</td>
+</tr>
+<tr>
+<td>"Storage" turns red in System health</td>
+<td><code>state.json</code> is near the browser's ~5 MB limit (expected after several years)</td>
+<td>More → Backup → Export. Then ask Claude to "archive old VIKRAM days" (section 10).</td>
+</tr>
+<tr>
+<td>Wrong day type (class day shown on a holiday)</td>
+<td>The calendar cannot know holidays</td>
+<td>More → Schedule → "Today is a…" → pick the type. It applies to that date only.</td>
+</tr>
+<tr>
+<td>Class timetable not applied</td>
+<td>Date is outside the term dates, or that weekday has no classes, or today has a "today only" schedule</td>
+<td>More → Schedule → Class timetable: check dates and the weekday. In Schedule, tap "Go back to the usual day" if shown.</td>
+</tr>
+</tbody>
+</table>
+<h3>Content</h3>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Likely cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Feed shows only built-in cards</td>
+<td>Offline, or Wikipedia/Tatoeba/Datamuse not answering</td>
+<td>Nothing to fix; live cards return when the service does. Built-in cards never run out because they loop.</td>
+</tr>
+<tr>
+<td>"Endless history" says it needs internet</td>
+<td>Building a new series calls Wikipedia</td>
+<td>Go online. The three most recent series are kept for offline.</td>
+</tr>
+<tr>
+<td>French live sentences stopped for good</td>
+<td>Tatoeba changed its API (the URL contains <code>/unstable/</code>)</td>
+<td>Edit the URL in <code>js/live.js</code> (search <code>tatoeba</code>). The built-in French course is unaffected.</td>
+</tr>
+<tr>
+<td>Dictionary pop-up on a selected word stopped</td>
+<td>dictionaryapi.dev is down or gone</td>
+<td>Edit or remove the call in <code>js/extras.js</code>.</td>
+</tr>
+<tr>
+<td>A note page 404s</td>
+<td>File renamed without updating the list</td>
+<td><code>js/content.js</code> → <code>MODULES</code> holds each note's path; <code>sw.js</code> → <code>CORE</code> lists files cached for offline. Keep both in step.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>3. Things that need a human, with dates</h2>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>When</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GitHub fine-grained token (used by the app for sync and by the Action as <code>DATA_TOKEN</code>)</td>
+<td>Expires on the date you chose (max 1 year). GitHub emails a warning.</td>
+<td>Section 7.1</td>
+</tr>
+<tr>
+<td>Gmail app password (weekly email)</td>
+<td>Dies when the Google password changes</td>
+<td>Section 7.3</td>
+</tr>
+<tr>
+<td>Class timetable</td>
+<td>Every semester</td>
+<td>More → Schedule → Class timetable: new dates and classes</td>
+</tr>
+<tr>
+<td>Season of life</td>
+<td>When life changes (job, travel, exam prep)</td>
+<td>More → Season. Can be scheduled ahead by date.</td>
+</tr>
+<tr>
+<td>GitHub Action runtime pieces (<code>actions/checkout@v4</code>, <code>actions/setup-node@v4</code>)</td>
+<td>When GitHub retires a version (it shows warnings in the run log first, months ahead)</td>
+<td>Edit the version numbers in <code>.github/workflows/nudges.yml</code></td>
+</tr>
+<tr>
+<td>Phone change</td>
+<td>Any time</td>
+<td>Install the app, More → Sync (same three values), More → Enable push. Data comes down from <code>vikram-data</code>.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>4. File map: where everything lives</h2>
+<h3>4.1 Top level</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>index.html</code></td>
+<td>The one page. Header, 7-tab bar, and the <code>&lt;script&gt;</code> list. <strong>Load order matters:</strong> <code>config.js</code>, <code>content.js</code>, data files, extension modules (<code>gita</code>, <code>live</code>, <code>seasons</code>, <code>desk</code>, <code>extras</code>, <code>schedule</code>, <code>widget</code>), and <code>app.js</code> last.</td>
+</tr>
+<tr>
+<td><code>widget.html</code></td>
+<td>Small stand-alone page for the phone (Now / Tasks). Loads only <code>config.js</code> and <code>content.js</code>.</td>
+</tr>
+<tr>
+<td><code>sw.js</code></td>
+<td>Service worker: offline cache (<code>CORE</code> list, <code>VERSION</code>), shows push notifications, handles notification buttons. <strong>Bump <code>VERSION</code> on every release.</strong></td>
+</tr>
+<tr>
+<td><code>manifest.webmanifest</code></td>
+<td>Install name, icon, colours, long-press shortcuts (Now, Tasks, Focus, Gita).</td>
+</tr>
+<tr>
+<td><code>css/app.css</code></td>
+<td>All styling. Newer features are appended at the bottom under dated comments.</td>
+</tr>
+<tr>
+<td><code>package.json</code></td>
+<td>Only for the Action: <code>web-push</code> and <code>nodemailer</code>.</td>
+</tr>
+<tr>
+<td><code>README.md</code>, <code>SETUP.md</code>, <code>docs/PRD.*</code>, <code>docs/MAINTENANCE.*</code></td>
+<td>Documentation.</td>
+</tr>
+</tbody>
+</table>
+<h3>4.2 <code>js/</code> core</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it holds</th>
+<th>Change it when</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>config.js</code></td>
+<td>Version, VAPID public key, data file name, time zone</td>
+<td>Releasing; changing time zone</td>
+</tr>
+<tr>
+<td><code>content.js</code></td>
+<td><strong>All plan data and the shared day engine.</strong> Schedules (<code>SCHEDULES</code>), habits (<code>HABITS</code>), roadmap (<code>MODULES</code>, <code>PHASES</code>, <code>TASKS</code>), feed cards (<code>FEED</code>), nag lines (<code>NAG</code>), seasons (<code>SEASONS</code>), and the engine (<code>START</code>, <code>blocksOf</code>, <code>dayTypeOf</code>, <code>ttOn</code>, <code>weave</code>, <code>activeItems</code>, <code>score</code>, <code>tasksFor</code>, <code>currentBlock</code>, <code>label</code>, <code>wakeOf</code>, <code>phaseAt</code>, <code>dayView</code>, <code>widgetText</code>). Used by the browser <strong>and</strong> by Node (<code>push/send.js</code>).</td>
+<td>Changing default schedules, habits, tasks, dates, or how a day is computed</td>
+</tr>
+<tr>
+<td><code>app.js</code></td>
+<td>The app shell: state load/save, merge, views (Today, Prep, Feed/Reels, Life, More, Learn, Review, Resources), practice/quiz/cards UI, focus timer, pledge, weekly review, stories player, endless stories, outreach UI, calendar file, sync, push subscribe, boot. One big closure; modules talk to it through <code>VK_EXT.kit</code>.</td>
+<td>Changing a screen or core behaviour</td>
+</tr>
+</tbody>
+</table>
+<h3>4.3 <code>js/</code> extension modules (each registers itself on <code>window.VK_EXT</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Feature</th>
+<th>State it writes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schedule.js</code></td>
+<td>Schedule editor (<code>#schedule</code>) and class timetable (<code>#timetable</code>)</td>
+<td><code>settings.blocks</code>, <code>settings.dayBlocks</code>, <code>settings.dayType</code>, <code>settings.timetable</code></td>
+</tr>
+<tr>
+<td><code>widget.js</code></td>
+<td>Phone widgets (pinned notifications), System health</td>
+<td><code>settings.widget</code>; device-only <code>vikram_health</code></td>
+</tr>
+<tr>
+<td><code>seasons.js</code></td>
+<td>Seasons of life, custom habits and goals</td>
+<td><code>settings.seasonPlan</code>, <code>my</code></td>
+</tr>
+<tr>
+<td><code>gita.js</code></td>
+<td>Gita tab, verse of the day, opening photo screen</td>
+<td><code>gita</code></td>
+</tr>
+<tr>
+<td><code>live.js</code></td>
+<td>Live cards from Wikipedia, Tatoeba, Datamuse; explorer; endless drills</td>
+<td><code>live</code>; device-only <code>vikram_live</code></td>
+</tr>
+<tr>
+<td><code>desk.js</code></td>
+<td>Writing desk, wisdom shelf, search, <code>go-tab</code> action, <code>?go=focus</code></td>
+<td><code>essays</code>, <code>wis</code></td>
+</tr>
+<tr>
+<td><code>extras.js</code></td>
+<td>Year in VIKRAM, select-a-word dictionary</td>
+<td>none / <code>live.words</code></td>
+</tr>
+</tbody>
+</table>
+<h3>4.4 <code>js/</code> data files (content only)</h3>
+<p><code>practice.js</code> (question generators) · <code>cards.js</code> (flashcards) · <code>library.js</code> (history texts index) · <code>french.js</code> · <code>chess.js</code>, <code>chess_puzzles.js</code> · <code>words.js</code> · <code>stories.js</code> (series catalogue), <code>story_img.js</code> (image credits), <code>land.js</code> (map outlines) · <code>resources.js</code> · <code>companies.js</code>, <code>outreach.js</code> (outreach data and templates) · <code>personal.js</code> (<strong>private, PC only, never upload</strong>).</p>
+<h3>4.5 Content folders</h3>
+<table>
+<thead>
+<tr>
+<th>Folder</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>notes/</code></td>
+<td>The 32 study notes as stand-alone HTML. Built by <code>tools/build_note.py</code> from <code>tools/bodies/&lt;CODE&gt;.body.html</code>.</td>
+</tr>
+<tr>
+<td><code>stories/</code></td>
+<td>Hand-written series (<code>alexander.js</code> …) and <code>img/</code>. Loaded on demand.</td>
+</tr>
+<tr>
+<td><code>library/</code></td>
+<td>Original history texts, loaded on demand.</td>
+</tr>
+<tr>
+<td><code>gita/</code></td>
+<td><code>c1..c18.js</code> verses, <code>x1..x18.js</code> plain-word explanations, <code>img/</code> photos.</td>
+</tr>
+<tr>
+<td><code>wisdom/</code></td>
+<td>Dhammapada, Meditations.</td>
+</tr>
+<tr>
+<td><code>icons/</code></td>
+<td>App icons.</td>
+</tr>
+<tr>
+<td><code>tools/</code></td>
+<td>Build scripts (Python). Not needed at run time.</td>
+</tr>
+</tbody>
+</table>
+<h3>4.6 Server side</h3>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.github/workflows/nudges.yml</code></td>
+<td>The reminder robot's shift loop and self-restart (section 6.2). On the PC a copy is kept at <code>VIKRAM/workflow/nudges.yml</code>.</td>
+</tr>
+<tr>
+<td><code>push/send.js</code></td>
+<td>One pass: read <code>state.json</code>, work out what is due, send pushes, widget updates and emails, write <code>push-log.json</code>.</td>
+</tr>
+<tr>
+<td><code>push/report.js</code></td>
+<td>Builds the Monday self-report email.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>5. How the main features flow</h2>
+<h3>5.1 A day (the most important chain)</h3>
+<ol>
+<li><code>C.dayTypeOf(settings, date)</code> decides the day type: a manual choice for that date → class timetable (class day if that weekday has classes inside the term, study day if not) → the season's default rule.</li>
+<li><code>C.blocksOf(settings, date)</code> returns the blocks: a "today only" list → your edited list for that type → the default. On class days with a timetable it runs <code>C.weave</code>, which removes the "Classes"/"Lab" placeholders, inserts the real classes, trims other blocks around them and fills gaps with free slots.</li>
+<li><code>C.activeItems(S, date)</code> reads the habit ids on those blocks, drops hidden ones, adds your custom habits, and applies minimum/comeback mode.</li>
+<li><code>C.score</code>, <code>C.tasksFor</code>, <code>C.currentBlock</code>, <code>C.widgetText</code> are built on those.</li>
+</ol>
+<p>The app, <code>push/send.js</code> and <code>widget.html</code> all call these same functions. <strong>If you change how a day works, change it in <code>content.js</code> only.</strong></p>
+<h3>5.2 Plan start and after the plan</h3>
+<p><code>C.START</code> (<code>2026-12-01</code>) is when the roadmap, streak, comeback mode and reminders begin. Before it, Today works as a warm-up. <code>C.DAY1</code> (<code>2027-12-01</code>) is placement day; 45 days after it <code>C.planOver</code> turns true and dated roadmap tasks stop appearing. Nothing else has an end date.</p>
+<h3>5.3 Sync</h3>
+<p><code>Sync.now()</code> in <code>app.js</code>: GET <code>state.json</code> → <code>merge(remote, local)</code> → PUT. Merge rule: any object with a <code>ts</code> field is one unit and the newer wins; other objects merge key by key; arrays merge by <code>id</code>. <strong>Every saved setting must therefore carry <code>ts</code>.</strong> Once a week it also writes <code>snapshots/&lt;Monday&gt;.json</code>.</p>
+<h3>5.4 Reminders</h3>
+<p><code>push/send.js → nudgesFor()</code>: one nudge per block that has <code>nudge</code> text and is not <code>mute</code>; "smart" nudges with conditions, whose times shift with your wake-up time; the Gita verse; widget refreshes at every block start. It sends anything due since the last pass (never older than 60 minutes) to every subscription in <code>state.subs</code>.</p>
+<h3>5.5 Feed and endless stories</h3>
+<p><code>Reels</code> in <code>app.js</code> builds cards in a fixed 12-step rhythm from built-in pools and from <code>VK_EXT.liveTake()</code> (<code>live.js</code>). Stories: bundled series first; <code>Endless</code> (in <code>app.js</code>) turns any Wikipedia article into a series (<code>wikiBuild</code>), suggests 150 starting topics (<code>WTOPICS</code>) and related topics after each one. Series ids start with <code>w:</code>.</p>
+<hr />
+<h2>6. Connections and secrets</h2>
+<h3>6.1 Where each secret is</h3>
+<table>
+<thead>
+<tr>
+<th>Secret</th>
+<th>Stored in</th>
+<th>Used by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GitHub fine-grained token (Contents read/write on <code>vikram-data</code>)</td>
+<td>Each device's browser (More → Sync) <strong>and</strong> Action secret <code>DATA_TOKEN</code></td>
+<td>Sync; the robot</td>
+</tr>
+<tr>
+<td><code>DATA_REPO</code> (<code>vikram007sage/vikram-data</code>)</td>
+<td>Action secret</td>
+<td>The robot</td>
+</tr>
+<tr>
+<td><code>VAPID_PUBLIC</code>, <code>VAPID_PRIVATE</code>, <code>VAPID_SUBJECT</code></td>
+<td>Action secrets; originals in <code>_PRIVATE_DO_NOT_UPLOAD/vapid-keys.txt</code> on the PC; public key also in <code>js/config.js</code></td>
+<td>Web push. <strong>If these change, every device must press Enable push again.</strong></td>
+</tr>
+<tr>
+<td><code>SMTP_USER</code>, <code>SMTP_PASS</code> (Gmail address and app password), optional <code>MY_EMAIL</code>, <code>PARTNER_EMAIL</code>, <code>PARTNER_NAME</code></td>
+<td>Action secrets</td>
+<td>Weekly emails</td>
+</tr>
+</tbody>
+</table>
+<p>Action secrets: VIKRAM repo → Settings → Secrets and variables → Actions.</p>
+<h3>6.2 The reminder robot's loop</h3>
+<p>GitHub runs "every 15 minutes" schedules for small repos only every few hours (measured in November 2026: about every 6 hours). So <code>nudges.yml</code> works in <strong>shifts</strong>: one run checks every 5 minutes for about 5 hours 20 minutes, then starts the next run itself (<code>gh workflow run</code>). The <code>schedule:</code> lines are only a safety net that restarts the chain. <code>concurrency</code> guarantees one shift at a time; a waiting run is normal. A keep-alive commit is made when the repo has had no commit for 25 days, because GitHub pauses schedules after 60 quiet days.</p>
+<p>If GitHub ever objects to an always-on job, the alternative is a free outside scheduler (for example cron-job.org) calling GitHub's "run workflow" API every 10 minutes, with the loop reduced to a single pass.</p>
+<h3>6.3 Outside services</h3>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>Used for</th>
+<th>File</th>
+<th>If it dies</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>en.wikipedia.org API</td>
+<td>Live feed cards, explorer, on this day, news, endless stories</td>
+<td><code>live.js</code>, <code>app.js</code> (<code>WAPI</code>)</td>
+<td>Built-in content only</td>
+</tr>
+<tr>
+<td>api.tatoeba.org</td>
+<td>Live French sentences</td>
+<td><code>live.js</code></td>
+<td>Built-in French only</td>
+</tr>
+<tr>
+<td>api.datamuse.com</td>
+<td>New English words</td>
+<td><code>live.js</code></td>
+<td>Built-in words only</td>
+</tr>
+<tr>
+<td>api.dictionaryapi.dev</td>
+<td>Select-a-word meaning</td>
+<td><code>extras.js</code></td>
+<td>Feature silent</td>
+</tr>
+<tr>
+<td>api.github.com</td>
+<td>Sync, health check, widget page</td>
+<td><code>app.js</code>, <code>widget.js</code>, <code>widget.html</code></td>
+<td>No sync; data stays on device</td>
+</tr>
+<tr>
+<td>Gmail SMTP</td>
+<td>Emails</td>
+<td><code>push/send.js</code></td>
+<td>No emails</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>7. Renewing things</h2>
+<h3>7.1 New GitHub token</h3>
+<p>GitHub → photo → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate. Repository access: only <code>vikram-data</code>. Permissions: Contents → Read and write. Longest expiry. Then: (a) every device: More → Sync → paste → Save &amp; sync now; (b) VIKRAM repo → Settings → Secrets → Actions → <code>DATA_TOKEN</code> → update.</p>
+<h3>7.2 New push keys (only if the VAPID private key is lost)</h3>
+<p>On a computer with Node: <code>npx web-push generate-vapid-keys</code>. Put the public key in <code>js/config.js</code> and both in the Action secrets. Every device: More → Enable push.</p>
+<h3>7.3 Weekly email</h3>
+<p>Google Account → Security → 2-Step Verification → App passwords → create one. Set <code>SMTP_USER</code> (the Gmail address) and <code>SMTP_PASS</code> (the 16 characters). Optional <code>MY_EMAIL</code> to send elsewhere.</p>
+<hr />
+<h2>8. State reference (<code>state.json</code>)</h2>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>days[YYYY-MM-DD]</code></td>
+<td><code>items{habit:{v,ts,src}}</code>, <code>journal</code>, <code>pledge</code>, <code>minimum</code>, <code>firstSeen</code>, <code>urges</code>, <code>cards</code>, <code>st</code> (story cards), <code>fq</code> (feed questions), <code>lv</code>, <code>gv</code>, <code>wr</code></td>
+</tr>
+<tr>
+<td><code>tasks</code>, <code>taskDue</code></td>
+<td>Roadmap and custom goal ticks; moved due dates</td>
+</tr>
+<tr>
+<td><code>focus[]</code>, <code>math[]</code>, <code>practice[]</code>, <code>sent[]</code></td>
+<td>Logs (arrays merged by <code>id</code>)</td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td><code>blocks[type]</code>, <code>dayBlocks[date]</code>, <code>dayType[date]</code>, <code>timetable</code>, <code>seasonPlan</code>, <code>widget</code>, <code>strict</code>, <code>stake</code>, <code>targets</code>, <code>out</code></td>
+</tr>
+<tr>
+<td><code>my</code></td>
+<td>Custom <code>habits</code>, <code>tasks</code>, hidden habits <code>off</code></td>
+</tr>
+<tr>
+<td><code>stories</code></td>
+<td>Progress per series (<code>w:Title</code> = Wikipedia series)</td>
+</tr>
+<tr>
+<td><code>srs</code>, <code>lib</code>, <code>fr</code>, <code>chess</code>, <code>wd</code>, <code>gita</code>, <code>live</code>, <code>essays</code>, <code>wis</code>, <code>books</code>, <code>writing</code>, <code>reviews</code>, <code>stakes</code></td>
+<td>Learning and reflection progress</td>
+</tr>
+<tr>
+<td><code>contacts</code>, <code>coState</code></td>
+<td>Outreach CRM</td>
+</tr>
+<tr>
+<td><code>subs</code></td>
+<td>Push subscriptions per device</td>
+</tr>
+<tr>
+<td><code>comeback</code>, <code>nag</code>, <code>focusAway</code>, <code>profile</code>, <code>firstUse</code></td>
+<td>Status</td>
+</tr>
+</tbody>
+</table>
+<p>Device-only (localStorage): <code>vikram_state_v1</code> (the state), <code>vikram_sync_v1</code> (token), <code>vikram_device_v1</code>, <code>vikram_theme</code>, <code>vikram_feed_n</code>, <code>vikram_feed_s</code>, <code>vikram_live</code>, <code>vikram_wst</code> (saved endless stories), <code>vikram_snap</code>, <code>vikram_health</code>, <code>vikram_focus_live</code>, <code>vikram_votd</code>.</p>
+<p>Data repo files: <code>state.json</code>, <code>push-log.json</code> (<code>lastRun</code>, <code>sent</code>, <code>weeklySent</code>, <code>selfSent</code>, <code>silentSent</code>, <code>dead</code>), <code>snapshots/</code>.</p>
+<hr />
+<h2>9. Making a change safely</h2>
+<h3>9.1 Test before publishing</h3>
+<p>Serve the folder (<code>python3 -m http.server 8765</code>) and open <code>http://localhost:8765/?date=2027-01-11&amp;time=09:10&amp;test=1#today</code>. <code>date</code> and <code>time</code> pretend it is that moment; <code>test=1</code> lets ticks save in that browser only. Try a date before 1 Dec 2026, a class day, a Sunday and a date in 2029.
+Server pass without sending anything: <code>DRY_RUN=1 STATE_FILE=some-state.json NOW=2026-12-03T00:36:00Z DATA_REPO=x/y node push/send.js</code> (it will try to read <code>push-log.json</code> from GitHub; a 401 there is expected without a token).</p>
+<h3>9.2 Release checklist</h3>
+<ol>
+<li>Syntax: <code>node --check js/app.js</code> (and any file touched).</li>
+<li>New file? Add it to <code>index.html</code> (before <code>app.js</code>) and to <code>CORE</code> in <code>sw.js</code>.</li>
+<li>Bump <code>version</code> in <code>js/config.js</code> and <code>VERSION</code> in <code>sw.js</code>.</li>
+<li>Commit and push to <code>main</code>. Pages updates in about a minute; the robot picks up new code within 5 minutes.</li>
+<li>Copy changed files to <code>HARD SKILLS/VIKRAM/</code> on the PC. Never upload <code>js/personal.js</code> or <code>_PRIVATE_DO_NOT_UPLOAD/</code>.</li>
+</ol>
+<h3>9.3 Restore data from a snapshot</h3>
+<p><code>vikram-data</code> repo → <code>snapshots/</code> → open the week you want → Download raw file. In the app: More → Backup → Import. Import <strong>merges</strong> (newer entries win); it does not erase. To roll back completely, first replace <code>state.json</code> in the repo with the snapshot's content, then on each device clear the site's storage and set up Sync again.</p>
+<h3>9.4 Undo a bad release</h3>
+<p>GitHub → VIKRAM repo → Commits → find the last good one → on the bad commit choose Revert (or ask Claude: "revert VIKRAM to commit X"). Bump <code>VERSION</code> in <code>sw.js</code> so phones fetch the reverted files.</p>
+<h3>9.5 Rules that keep it working</h3>
+<ul>
+<li>Do not remove features; add or extend.</li>
+<li>Outreach files are deliberately unchanged.</li>
+<li>Dates of the plan live in <code>content.js</code>; never hardcode a date in a view.</li>
+<li>Anything saved under <code>settings</code> or <code>my</code> needs a <code>ts</code>.</li>
+<li>All external calls must fail silently.</li>
+</ul>
+<hr />
+<h2>10. Known limits</h2>
+<ul>
+<li><strong>Not a native app.</strong> No true home-screen widget; pinned notifications and <code>widget.html</code> stand in.</li>
+<li><strong>Reminder timing</strong> depends on GitHub Actions; up to about 5 minutes late, and a run can die. The chain restarts itself and System health reports a stall.</li>
+<li><strong>Storage</strong> grows roughly half a megabyte a year; browsers allow about 5 MB. No automatic archive exists yet. When System health warns, old <code>days</code> entries need moving to an archive file.</li>
+<li><strong>Tokens and passwords expire</strong>; only a person can renew them.</li>
+<li><strong>Endless stories and live cards</strong> quote Wikipedia and others as they are; they are not fact-checked by VIKRAM.</li>
+<li><strong>Holidays</strong> are not known to the calendar; use "Today is a…".</li>
+<li><strong>The always-on Action</strong> uses GitHub's free minutes for public repos. If GitHub changes that policy, use the outside-scheduler option in 6.2.</li>
+</ul>
+<hr />
+<h2>11. Asking Claude for help later</h2>
+<p>Give it this guide and say what you see. Useful openers:
+- "VIKRAM System health shows X in red. Here is MAINTENANCE.md."
+- "Change the default class-day evening in VIKRAM" (it will edit <code>SCHEDULES</code> in <code>js/content.js</code>).
+- "Archive VIKRAM days older than two years" (storage limit).</p>
+<p>The project files <code>claude/PROGRESS.md</code> and <code>claude/CONTEXT.md</code> hold the build history and decisions.</p></body></html>
