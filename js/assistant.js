@@ -35,14 +35,27 @@ const VikramAssistant = (() => {
     const {S,C,today,hmNow,nowMins}=env
     const result=(reply,mutated=false)=>({reply,mutated,badges:['Planner']})
     const cmd=text.trim().replace(/^\//,'')
+    const cap=cmd.match(/^(?:i (?:only )?have |plan for |limit today to )(?:only )?(\d{1,4})\s*(?:m|min|minutes?)(?: left)?(?: today)?[.!]?$/i)
+    if(cap||/^reset today'?s limit$/i.test(cmd)){
+      if(cap&&Number(cap[1])>1440)return result('Use 0 to 1440 minutes.')
+      T.setCapacity(S,today,cap?Number(cap[1]):null)
+      const plan=local('plan',env,T)
+      return result((cap?'Today’s limit is '+cap[1]+' minutes.':'Limit removed.')+'\n'+plan.reply,true)
+    }
+    if(/^rebalance(?: my)? week$/i.test(cmd)){
+      const r=T.rebalanceTrack(S,'all',today,nowMins,C)
+      return result(r.summary||r.error,r.ok)
+    }
     if(/^(plan|today|morning|what should i (do|study)( today| now)?\??)$/i.test(cmd)) {
       T.ensureSeedTracks(S,today)
-      const blocks=C.blocksOf(S.settings,today).filter(b=>b.e>hmNow&&!S.days?.[today]?.items?.[b.id]?.v)
-      const queue=T.todayStudyQueue(S,today).queue.slice(0,5)
+      const blocks=C.blocksOf(S.settings,today).filter(b=>b.e>hmNow&&b.k!=='sleep'&&!(b.items?.length&&b.items.every(i=>S.days?.[today]?.items?.[i]?.v)))
+      const plan=T.todayStudyQueue(S,today,nowMins,C),queue=plan.queue.slice(0,6)
       const due=T.listReminders(S,today,nowMins,false).filter(x=>x.dueDate<=today)
       const pending=T.listOutreachQueue(S,'pending_approval').length
       return result(['Today · '+today+' IST',...blocks.slice(0,5).map(b=>b.s+'  '+b.t),
-        ...queue.map(x=>'• '+x.title+' ('+x.estMins+' min)'),
+        'Study · '+plan.days[0].used+' min planned today',
+        ...queue.map(x=>x.start+'–'+x.end+' '+x.title+(x.partial?' (part)':'')),
+        ...plan.risks.map(r=>r.title+' needs another '+r.minutes+' min by '+r.deadline),
         ...due.slice(0,8).map(x=>'Reminder '+x.dueTime+' · '+x.text),
         pending?pending+' outreach drafts to review':'',
         'Reply “move study to 20:00” or “remind me at 18:00 to read a chapter”.'].filter(Boolean).join('\n').slice(0,3500))

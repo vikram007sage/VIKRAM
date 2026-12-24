@@ -443,9 +443,9 @@
     if (act === 's-open') Story.open(a.dataset.id);
     if (act === 's-wiki') Story.open(wid(a.dataset.t));
     if (act === 's-endless') Endless.open();
+    if (['focus', 'pledge', 'pledge1', 'pledge-edit', 'r-wk', 'r-activity', 'r-adopt', 'r-save', 'r-paid', 'r-copy', 'r-send', 'a-save'].includes(act)) return Acct.act(act, a);
     if (act && act.startsWith('r-')) return Reels.act(act, a);
     if (act === 'go') { if (a.dataset.k) LTAB = a.dataset.k; go(a.dataset.to); }
-    if (['focus', 'pledge', 'pledge1', 'pledge-edit', 'r-wk', 'r-activity', 'r-save', 'r-paid', 'r-copy', 'r-send', 'a-save'].includes(act)) Acct.act(act, a);
     if (act === 'w-set') Wd.open(a.dataset.id);
     if (act === 'w-say') speakEn(a.dataset.t);
     if (act && act.startsWith('o-')) Out.act(act, a);
@@ -871,16 +871,18 @@
   // ---- weekly review ----
   const weekKey = ds => { const wd = (new Date(ds + 'T00:00:00Z').getUTCDay() + 6) % 7; return addDays(ds, -wd); };
   let RWEEK = null;
-  function weekStats(wk) {
-    const days = [...Array(7)].map((_, i) => addDays(wk, i)), today = nowIST().date, past = days.filter(x => x <= today && x >= C.START);
+  function weekStats(wk,count=7) {
+    const days = [...Array(count)].map((_, i) => addDays(wk, i)), today = nowIST().date, past = days.filter(x => x <= today && x >= C.START);
+    const recorded=x=>S.days[x]?.firstSeen||focusMins(x)||S.days[x]?.pledge||Object.keys(S.days[x]?.items||{}).length;
+    const measured=past.filter(recorded);
     const sc = days.map(x => x <= today && x >= C.START ? score(x) : null), fm = days.map(x => focusMins(x));
     let pl = 0, pk = 0; past.forEach(x => { const p = S.days[x] && S.days[x].pledge; if (p) { pl += p.items.length; pk += p.items.filter(i => i.done).length; } });
     const pr = S.practice.filter(p => days.includes(p.d)), q = pr.reduce((a, p) => a + p.n, 0), ok = pr.reduce((a, p) => a + p.sc, 0);
     const cnt = (o, f) => Object.values(o).filter(f).length;
     const st = Object.assign({ thr: 60, allow: 2, amt: 0, to: '' }, S.settings.stake || {});
     const misses = past.filter(x => x < today && score(x) < st.thr).length;
-    const habits = C.HABITS.filter(h => h.start <= (past[past.length - 1] || wk)).map(h => { const act = past.filter(x => x >= h.start && x < today && activeItems(x).includes(h.id)); const dn = act.filter(x => isOn(S.days[x] || { items: {} }, h.id)); return { h, n: act.length, k: dn.length, pct: act.length ? Math.round(100 * dn.length / act.length) : null }; }).filter(x => x.n);
-    return { days, past, sc, fm, avg: past.length ? Math.round(past.reduce((a, x) => a + score(x), 0) / past.length) : 0, focus: fm.reduce((a, b) => a + b, 0), pl, pk, q, acc: q ? Math.round(100 * ok / q) : null,
+    const habits = C.HABITS.filter(h => h.start <= (past[past.length - 1] || wk)).map(h => { const act = measured.filter(x => x >= h.start && x < today && activeItems(x).includes(h.id)); const dn = act.filter(x => isOn(S.days[x] || { items: {} }, h.id)); return { h, n: act.length, k: dn.length, pct: act.length ? Math.round(100 * dn.length / act.length) : null }; }).filter(x => x.n);
+    return { days, past, sc, fm, avg: measured.length ? Math.round(measured.reduce((a, x) => a + score(x), 0) / measured.length) : null, focus: fm.reduce((a, b) => a + b, 0), pl, pk, q, acc: q ? Math.round(100 * ok / q) : null,
       reads: cnt(S.lib, r => days.includes(r.d)), fr: cnt(S.fr, r => days.includes(r.d)), wd: cnt(S.wd, r => days.includes(r.d)), puz: cnt((S.chess.puz) || {}, r => r.ok && days.includes(r.d)), sent: S.sent.filter(x => days.includes(x.d)).length,
       urges: days.reduce((a, x) => a + ((S.days[x] && S.days[x].urges && S.days[x].urges.n) || 0), 0), misses, st, owe: st.amt && misses > st.allow ? st.amt : 0, habits };
   }
@@ -891,21 +893,11 @@
       timerMinutes:focusMins(d), studyMinutes:focusMins(d,'study')
     }));
   }
-  function weeklyNote(days,last) {
-    const total=rows=>rows.reduce((n,x)=>n+x.studyMinutes,0)
-    const minutes=total(days),prior=last.slice(0,days.length)
-    if(!days.length)return 'This week has not started.'
-    if(!minutes)return 'No study time was recorded. If you studied without the timer, the log is incomplete. Try timing just the first session tomorrow.'
-    const peak=days.reduce((a,b)=>a.studyMinutes>b.studyMinutes?a:b)
-    const gaps=days.filter(d=>d.todayOpened&&!d.studyMinutes).length
-    const change=minutes-total(prior)
-    const comparison=total(prior)?' Compared with the same days last week, that is '+(change===0?'unchanged':Math.abs(change)+' minutes '+(change>0?'more':'less'))+'.':''
-    return 'You logged '+minutes+' study minutes. Your longest day was '+fmtD(peak.day)+' ('+peak.studyMinutes+' minutes).'+comparison+
-      (gaps?' You opened Today without logging study on '+gaps+' day(s). Try a 10-minute block right after opening it.':' Try repeating the routine from your longest day once next week.')
-  }
   function viewReview() {
-    const ds = nowIST().date, wk = RWEEK || weekKey(ds), W = weekStats(wk), P = weekStats(addDays(wk, -7)), rv = S.reviews[wk] || {}, cfg = S.settings.partner || {};
+    const ds = nowIST().date, wk = RWEEK || weekKey(ds), W = weekStats(wk), P = weekStats(addDays(wk, -7),reviewActivity(wk).length), rv = S.reviews[wk] || {}, cfg = S.settings.partner || {};
     const activity = reviewActivity(wk);
+    const evidence=weeklyEvidence(S,activity,reviewActivity(addDays(wk,-7)),W.habits)
+    const lastChange=S.reviews[addDays(wk,-7)]?.change
     const visitCount = activity.filter(r=>r.todayOpened).length;
     const studyCount = activity.filter(r=>r.studyMinutes>0).length;
     const delta = (a, b, u = '') => b == null || a == null ? '' : `<small class="${a >= b ? 'up' : 'down'}">${a >= b ? '▲' : '▼'} ${Math.abs(a - b)}${u} vs last week</small>`;
@@ -915,15 +907,20 @@
       <line x1="8" x2="344" y1="${140 - Math.min(120, tgt / maxF * 120)}" y2="${140 - Math.min(120, tgt / maxF * 120)}" class="tl"/><text x="344" y="${136 - Math.min(120, tgt / maxF * 120)}" text-anchor="end" class="tt">focus target ${tgt}m</text></svg>`;
     const worst = [...W.habits].filter(x => x.pct != null).sort((a, b) => a.pct - b.pct).slice(0, 2);
     return `<section class="hero small"><div class="eyebrow">Weekly review · ${fmtD(wk)} – ${fmtD(addDays(wk, 6))}</div><h1>What worked this week?</h1><div class="meta"><button class="pill" data-act="r-wk" data-d="-7">← prev</button><button class="pill" data-act="r-wk" data-d="7">next →</button></div></section>
-      <div class="card"><h3>What I noticed</h3><p>${weeklyNote(activity,reviewActivity(addDays(wk,-7)))}</p></div>
+      <div class="card"><h3>What I noticed</h3>
+      ${evidence.summary.map(t=>'<p>'+esc(t)+'</p>').join('')}
+      ${evidence.goals.length?'<h3>Goals you worked on</h3>'+evidence.goals.map(t=>'<p>'+esc(t)+'</p>').join(''):''}
+      ${evidence.habits.length?'<h3>Habits on recorded days</h3>'+evidence.habits.map(t=>'<p>'+esc(t)+'</p>').join(''):''}
+      ${lastChange?'<p><b>Last week you chose</b><br>'+esc(lastChange)+'</p>':''}
+      ${evidence.suggestion?'<h3>One thing to try</h3><p>'+esc(evidence.suggestion)+'</p><button class="btn sm" data-act="r-adopt" data-change="'+esc(evidence.suggestion)+'">Use in my review</button>':''}</div>
       <div class="card"><h3>Visits and study time</h3>
       <p>Today opened on <b>${visitCount}</b> days. A study timer recorded time on <b>${studyCount}</b> days.</p>
       <p class="small">Based on saved history through today. Missing data can mean an untracked day. Opening Today does not prove you studied.</p>
       <button class="btn" data-act="r-activity">Download daily activity CSV</button>
       <small class="muted">Dates, visits and timer totals only. No notes or task names.</small></div>
       <div class="kpis">
-        <div class="kpi"><b>${W.avg}</b><span>avg score</span>${delta(W.avg, P.avg)}</div>
-        <div class="kpi"><b>${(W.focus / 60).toFixed(1)}h</b><span>verified focus</span>${delta(Math.round(W.focus / 6) / 10, Math.round(P.focus / 6) / 10, 'h')}</div>
+        <div class="kpi"><b>${W.avg??"—"}</b><span>avg recorded score</span>${delta(W.avg, P.avg)}</div>
+        <div class="kpi"><b>${(W.focus / 60).toFixed(1)}h</b><span>verified focus</span>${delta(Math.round(W.focus / 6) / 10, P.focus ? Math.round(P.focus / 6) / 10 : null, 'h')}</div>
         <div class="kpi"><b>${W.pk}/${W.pl}</b><span>pledges kept</span></div>
         <div class="kpi"><b>${W.acc == null ? '–' : W.acc + '%'}</b><span>accuracy · ${W.q} Qs</span>${delta(W.acc, P.acc, '%')}</div>
       </div>
@@ -941,7 +938,7 @@
   function reportText(wk) {
     const W = weekStats(wk), rv = S.reviews[wk] || {}, nm = (S.profile && S.profile.name) || 'Aryan';
     return `VIKRAM weekly report · ${nm} · ${fmtD(wk)}–${fmtD(addDays(wk, 6))}\n` +
-      `Avg day score: ${W.avg}/100\nVerified focus: ${(W.focus / 60).toFixed(1)} h\nPledges kept: ${W.pk}/${W.pl}\n` +
+      `Avg day score: ${W.avg??"no data"}/100\nVerified focus: ${(W.focus / 60).toFixed(1)} h\nPledges kept: ${W.pk}/${W.pl}\n` +
       `Aptitude: ${W.q} questions${W.acc != null ? ', ' + W.acc + '% right' : ''}\nReadings ${W.reads} · French units ${W.fr} · word sets ${W.wd} · chess puzzles ${W.puz} · outreach emails ${W.sent}\n` +
       `Days below ${W.st.thr}: ${W.misses}${W.st.amt ? (W.owe ? ` → I owe you ₹${W.owe}` : ' → nothing owed') : ''}\n` +
       (rv.change ? `Next week I will: ${rv.change}\n` : '') + `Hold me to it.`;
@@ -958,9 +955,14 @@
         const records=reviewActivity(wk).map(r=>[r.day,Number(r.todayOpened),r.timerSessions,r.timerMinutes,r.studyMinutes].join(','));
         download('vikram-'+wk+'.csv',['day,today_opened,timer_sessions,timer_minutes,study_minutes',...records].join('\n'),'text/csv');
       }
-      if (act === 'r-wk') { RWEEK = addDays(RWEEK || weekKey(ds), +a.dataset.d); render(); }
+      if (act === 'r-wk') { const requested=addDays(RWEEK || weekKey(ds), +a.dataset.d); if(requested>weekKey(ds))return toast('No later week yet.');RWEEK=requested; render(); }
       const wk = RWEEK || weekKey(ds);
       const readRv = () => { S.reviews[wk] = { good: $('#rv1').value.trim(), bad: $('#rv2').value.trim(), change: $('#rv3').value.trim(), d: ds, ts: ts() }; autoVerify(ds); save(); };
+      if (act === 'r-adopt') {
+        const box=$('#rv3')
+        if(!box.value.includes(a.dataset.change))box.value=[box.value.trim(),a.dataset.change].filter(Boolean).join('\n')
+        box.focus();box.scrollIntoView({block:'center'});return
+      }
       if (act === 'r-save') { readRv(); toast('Review saved'); render(); }
       if (act === 'r-paid') { S.stakes[wk] = { owed: weekStats(wk).owe, paid: a.checked, ts: ts() }; save(); }
       if (act === 'r-copy') { readRv(); try { navigator.clipboard.writeText(reportText(wk)).then(() => toast('Report copied')); } catch (e) { toast('Copy blocked'); } }

@@ -178,40 +178,97 @@ var VK_TRACKS = (function () {
     return { ok: true, track: rec, summary: `Created track "${rec.title}" with ${items.length} items (${dailyMins} min/day, target ${rec.deadline}).` };
   }
 
-  function rebalanceTrack(S, trackIdOrMatch, today) {
-    ensureContainers(S);
-    today = today || '2026-12-23';
-    let targets = [];
-    if (!trackIdOrMatch || String(trackIdOrMatch).toLowerCase() === 'all') {
-      targets = activeTracks(S);
-    } else {
-      const t = findTrack(S, trackIdOrMatch);
-      if (!t) return { ok: false, error: `No track matching "${trackIdOrMatch}".` };
-      targets = [t];
+  // Reserve shared time once. Exclude fixed commitments even in overlapping custom schedules.
+  function windows(S,C,date,now) {
+    const calendar=new Uint8Array(1440)
+    const blocks=C.blocksOf(S.settings,date)
+    for(const block of blocks){
+      const a=toMin(block.s), b=toMin(block.e)
+      const finished=block.items?.length && block.items.every(id=>S.days?.[date]?.items?.[id]?.v)
+      const value=block.k==='prep'&&!finished?1:block.k==='free'?0:2
+      const mark=(start,end)=>{for(let i=Math.max(now,start);i<Math.min(end,1440);i++)calendar[i]=Math.max(calendar[i],value)}
+      if(a>b){mark(a,1440);mark(0,b)}else mark(a,b)
     }
-    if (!targets.length) return { ok: false, error: 'No active study tracks to rebalance.' };
+    const result=[]
+    for(let i=now;i<1440;){
+      if(calendar[i]!==1){i++;continue}
+      const start=i
+      while(calendar[i]===1)i++
+      if(i-start>=5)result.push({start,end:i})
+    }
+    return result
+  }
 
-    let totalMoved = 0, overdueCleared = 0;
-    const names = [];
-    targets.forEach((tr, idx) => {
-      const open = (tr.items || []).filter(it => !it.done);
-      if (!open.length) return;
-      overdueCleared += open.filter(it => it.due && it.due < today).length;
-      const effDeadline = tr.deadline && tr.deadline >= today ? tr.deadline : null;
-      distributeDates(tr.items, today, tr.dailyMins || 60, effDeadline);
-      const lastDue = open[open.length - 1].due;
-      if (!tr.deadline || lastDue > tr.deadline) tr.deadline = lastDue;
-      tr.ts = Date.now() + idx;
-      totalMoved += open.length;
-      names.push(tr.title);
-    });
-    return {
-      ok: true,
-      tracksRebalanced: names.length,
-      itemsMoved: totalMoved,
-      overdueCleared,
-      summary: `Rebalanced ${names.length} track(s) (${names.join(', ')}): spread ${totalMoved} unfinished items starting ${today}.`
-    };
+  function setCapacity(S,date,minutes){
+    ensureContainers(S)
+    S.settings.studyLimits ||= {}
+    const baseline=activeTracks(S).flatMap(tr=>tr.items||[]).reduce((n,i)=>n+(i.doneAt===date&&i.done?Math.max(0,(i.estMins||45)-(i.progress||0)):0)+(i.parts?.[date]||0),0)
+    S.settings.studyLimits[date]={minutes,baseline,ts:Date.now()}
+  }
+
+  function planWeek(S,C,today,now=0,horizon=7) {
+    ensureSeedTracks(S,today)
+    const tracks=activeTracks(S).map(tr=>{
+      const items=tr.items||[]
+      return {tr,open:items.filter(i=>!i.done).map(item=>({item,left:Math.max(0,(+item.estMins||45)-(+item.progress||0))})),
+        already:items.reduce((n,i)=>n+(i.doneAt===today&&i.done?Math.max(0,(i.estMins||45)-(i.progress||0)):0)+(i.parts?.[today]||0),0)}
+    })
+    const all=tracks.flatMap(t=>t.open)
+    const overdueCount=all.filter(o=>o.item.due&&o.item.due<today).length
+    const days=[],risks=[],finish=new Map()
+    for(let offset=0;offset<horizon;offset++){
+      const date=addDays(today,offset),slots=windows(S,C,date,offset?0:now)
+      const available=slots.reduce((n,s)=>n+s.end-s.start,0)
+      const limit=S.settings.studyLimits?.[date]?.minutes
+      const doneSinceLimit=tracks.reduce((sum,t)=>sum+t.already,0)-(S.settings.studyLimits?.[date]?.baseline||0)
+      const cap=Math.min(available,limit==null?available:Math.max(0,limit-Math.max(0,doneSinceLimit)))
+      let left=cap
+      const queue=[]
+      for(const t of tracks)t.budget=Math.max(0,(t.tr.dailyMins||60)-(offset?0:t.already))
+      for(const slot of slots){
+        let start=slot.start
+        while(start<slot.end && left>0){
+          const candidates=tracks.filter(t=>t.open.length&&t.budget>0)
+          // Deadlines take precedence, then user priority, overdue dates and stable IDs.
+          const key=t=>[t.tr.deadline||'9999',t.tr.priority==='high'?0:1,t.open[0].item.due||date,t.tr.id].join('|')
+          candidates.sort((a,b)=>key(a).localeCompare(key(b)))
+          const t=candidates.find(x=>Math.min(slot.end-start,left,x.budget)>=Math.min(5,x.open[0].left))
+          if(!t)break
+          const {tr}=t,part=t.open[0],it=part.item
+          const minutes=Math.min(slot.end-start,left,t.budget,part.left)
+          part.left-=minutes
+          queue.push({trackId:tr.id,itemId:it.id,title:it.t,trackTitle:tr.title,
+            shortTrack:tr.title.replace(/^Stanford\s+/i,'').split(/\s+/).slice(0,2).join(' '),
+            start:hm(start),end:hm(start+minutes),estMins:minutes,partial:part.left>0,
+            due:it.due||date,overdue:!!it.due&&it.due<date})
+          left-=minutes;t.budget-=minutes;start+=minutes
+          if(!part.left){finish.set(it,date);t.open.shift()}
+        }
+      }
+      days.push({date,cap,available,queue,used:cap-left})
+      for(const t of tracks){
+        if(t.tr.deadline && (t.tr.deadline===date||(!offset&&t.tr.deadline<date)) && t.open.length)
+          risks.push({title:t.tr.title,deadline:t.tr.deadline,minutes:t.open.reduce((n,o)=>n+o.left,0)})
+      }
+    }
+    return {days,finish,queue:days[0].queue,risks,activeCount:tracks.length,overdueCount,openCount:all.length}
+  }
+
+  function rebalanceTrack(S, trackIdOrMatch, today, now=0,C=typeof VK_CONTENT!=='undefined'?VK_CONTENT:require('./content.js')) {
+    const plan=planWeek(S,C,today,now)
+    const targets=trackIdOrMatch&&trackIdOrMatch!=='all'?[findTrack(S,trackIdOrMatch)].filter(Boolean):activeTracks(S)
+    if(!targets.length)return {ok:false,error:'No matching track.'}
+    let itemsMoved=0,overdueCleared=0
+    for(const tr of targets){
+      for(const it of tr.items){
+        const due=plan.finish.get(it)
+        if(!due||it.done||it.due===due)continue
+        if(it.due&&it.due<today)overdueCleared++
+        it.due=due;itemsMoved++;tr.ts=Date.now()
+      }
+    }
+    return {ok:true,itemsMoved,overdueCleared,tracksRebalanced:targets.length,
+      summary:itemsMoved+' item dates updated for the next seven days. Targets unchanged.'+(plan.risks.length?' Check the deadline warnings.':'')}
   }
 
   function completeTrackItem(S, queryOrId, today) {
@@ -225,7 +282,7 @@ var VK_TRACKS = (function () {
         if (key === q || it.id.toLowerCase() === q || it.t.toLowerCase().includes(q) || (tr.title + ' ' + it.t).toLowerCase().includes(q)) {
           const already = !!it.done;
           it.done = true;
-          it.doneAt = today;
+          if(!already)it.doneAt = today;
           tr.ts = Date.now();
           return { ok: true, already, track: tr.title, item: it.t, summary: already ? `"${it.t}" (${tr.title}) was already marked done.` : `Marked "${it.t}" (${tr.title}) done.` };
         }
@@ -234,33 +291,8 @@ var VK_TRACKS = (function () {
     return { ok: false, error: `Could not find a track item matching "${queryOrId}".` };
   }
 
-  function todayStudyQueue(S, today) {
-    ensureSeedTracks(S, today);
-    const active = activeTracks(S);
-    const queue = [];
-    let overdueCount = 0;
-    active.forEach(tr => {
-      const open = (tr.items || []).filter(it => !it.done);
-      overdueCount += open.filter(it => it.due && it.due < today).length;
-      const dueNow = open.filter(it => !it.due || it.due <= today);
-      let budget = tr.dailyMins || 60, used = 0;
-      const picks = dueNow.length ? dueNow : open.slice(0, 1);
-      for (const it of picks) {
-        if (used > 0 && used + (it.estMins || 45) > budget + 15) break;
-        queue.push({
-          trackId: tr.id,
-          trackTitle: tr.title,
-          shortTrack: tr.title.replace(/^Stanford\s+/i, '').split(/\s+/).slice(0, 2).join(' '),
-          itemId: it.id,
-          title: it.t,
-          estMins: it.estMins || 45,
-          due: it.due || today,
-          overdue: !!(it.due && it.due < today)
-        });
-        used += (it.estMins || 45);
-      }
-    });
-    return { queue, overdueCount, activeCount: active.length };
+  function todayStudyQueue(S,today,now=0,C=typeof VK_CONTENT!=='undefined'?VK_CONTENT:require('./content.js')){
+    return planWeek(S,C,today,now)
   }
 
   // ---------- Natural-language IST Date & Time Parser (English + Hinglish) ----------
@@ -514,7 +546,7 @@ var VK_TRACKS = (function () {
   const api = {
     addDays, diffDays, toMin, hm, uid, ensureContainers,
     ensureSeedTracks, allTracks, activeTracks, findTrack,
-    createTrack, rebalanceTrack, completeTrackItem, todayStudyQueue, parseSyllabusLines, distributeDates,
+    createTrack, planWeek, setCapacity, rebalanceTrack, completeTrackItem, todayStudyQueue, parseSyllabusLines, distributeDates,
     parseWhenIST, cleanReminderText, addReminder, listReminders, completeReminder,
     rememberFact, listMemory, forgetFact,
     updateTodayBlock, listOutreachQueue
@@ -531,11 +563,27 @@ var VK_TRACKS = (function () {
 
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+    function renderPlan(plan,S,date){
+      const day=plan.days[0],limit=S.settings.studyLimits?.[date]?.minutes
+      let html='<p class="small"><b>'+day.used+' min planned</b> · '+day.available+' min of study time left in your schedule'+(limit!=null?' · capped at '+limit+' min':'')+'</p>'
+      html+='<div class="row xs"><input type="number" id="vkCapacity" aria-label="Minutes left for study" min="0" max="1440" placeholder="Minutes left today" value="'+(limit??'')+'"><button data-act="vk-cap" class="btn sm">Adjust today</button><button data-act="vk-reset" class="btn sm ghost">Reset</button></div>'
+      for(const r of plan.risks)html+='<p class="small late">'+esc(r.title)+' · '+r.minutes+' min won’t fit by '+esc(r.deadline)+'. Change the daily allowance or target in Tracks.</p>'
+      if(!day.queue.length)return html+'<p class="small">'+(!plan.openCount?'All active items are complete.':'No more work fits today. Check the week below or change your study blocks.')+'</p>'
+      const shown=new Set()
+      for(const item of day.queue){
+        const id=esc(item.trackId+':'+item.itemId)
+        const later=shown.has(id)
+        shown.add(id)
+        html+='<div class="item"><span><small>'+item.start+'–'+item.end+' · '+esc(item.shortTrack)+'</small><b>'+esc(item.title)+'</b><small>'+item.estMins+' min'+(item.partial?' · partial session':'')+(item.overdue?' · carried over':'')+'</small></span>'+
+          (later?'Continue':item.partial?'<button class="btn sm ghost" data-act="vk-part" data-key="'+id+'" data-duration="'+item.estMins+'">Log '+item.estMins+' min</button>':'<label><input aria-label="Mark complete" type="checkbox" data-tritem="'+id+'"> Done</label>')+'</div>'
+      }
+      return html
+    }
     X.todayCard = function () {
       if (!K) return '';
       const S = K.S(), n = K.nowIST(), ds = n.date;
       ensureSeedTracks(S, ds);
-      const q = todayStudyQueue(S, ds);
+      const q = todayStudyQueue(S, ds,n.mins,K.C);
       const rems = listReminders(S, ds, n.mins, false).filter(r => r.isDue || r.dueDate === ds);
       const pendingOut = listOutreachQueue(S, 'pending_approval').length;
 
@@ -549,7 +597,10 @@ var VK_TRACKS = (function () {
       // Dynamic Study Tracks card for Today's study blocks
       html += `<div class="card tr-today"><div class="row-between"><div><div class="eyebrow">Active study tracks · ${q.activeCount} active</div><h3>Today's study queue</h3></div>
         <div class="row" style="margin:0">${q.overdueCount ? `<button class="btn sm tr-rebal" data-act="tr-rebalance-all">⇄ Rebalance week</button>` : `<button class="btn sm ghost" data-act="tr-rebalance-all" title="Spread unfinished items evenly">⇄ Rebalance</button>`}<button class="btn sm ghost" data-act="go-tab" data-k="tracks">Tracks ›</button></div></div>
-        ${q.queue.length ? `<div class="list mt">${q.queue.map(it => `<label class="item "><input type="checkbox" data-tritem="${esc(it.trackId + ':' + it.itemId)}"><span><span><span class="tag">${esc(it.shortTrack)}</span> <b>${esc(it.title)}</b></span><small>${it.estMins} min · ${it.overdue ? 'ready when you are' : (it.due === ds ? 'for today\'s study block' : 'next up · due ' + K.fmtD(it.due))}</small></span></label>`).join('')}</div>` : `<p class="small muted mt">All active track items are done! Add a new syllabus or Stanford course in Tracks.</p>`}
+        ${renderPlan(q,S,ds)}
+        <details class="mt"><summary>Preview the next seven days</summary>
+        <p class="small">This uses your remaining study blocks. Other activities stay in place. Rebalance saves the projected completion dates for items that fit this week.</p>
+        ${q.days.map(day=>'<p class="small"><b>'+esc(K.fmtD(day.date))+' · '+day.used+' of '+day.cap+' min</b><br>'+ (day.queue.map(row=>row.start+'–'+row.end+' '+esc(row.title)+(row.partial?' (part)':'')).join('<br>')||'Nothing scheduled')+'</p>').join('')}</details>
         <div class="row xs"><input id="trQuickRem" placeholder="Quick reminder, e.g. Friday 5 PM email Rohan"><button class="btn sm ghost" data-act="tr-quickrem">+ Remind</button></div>
       </div>`;
       return html;
@@ -581,7 +632,7 @@ var VK_TRACKS = (function () {
           <button class="btn sm ghost" data-act="tr-status" data-id="${esc(tr.id)}" data-st="archived">Archive</button></div></div>
           <div class="qbar"><i style="width:${pct}%"></i></div>
           <div class="scq mt"><label>Daily minutes<input type="number" min="15" max="360" step="15" data-trmins="${esc(tr.id)}" value="${tr.dailyMins || 60}" style="width:96px;font-size:14px"></label>
-            <label>Target deadline<input type="date" data-trdead="${esc(tr.id)}" value="${esc(tr.deadline || '')}" style="font-size:14px"></label></div>
+            <button class="btn sm ghost" data-act="vk-priority" data-id="${esc(tr.id)}">${tr.priority==='high'?'High priority':'Normal priority'}</button><label>Target deadline<input type="date" data-trdead="${esc(tr.id)}" value="${esc(tr.deadline || '')}" style="font-size:14px"></label></div>
           <details ${items.length <= 14 ? 'open' : ''}><summary>Syllabus items (${doneN}/${items.length})</summary>
             <div class="list">${items.map(it => `<label class="item ${it.done ? 'done' : ''} ${!it.done && it.due && it.due < ds ? 'late' : ''}"><input type="checkbox" data-tritem="${esc(tr.id + ':' + it.id)}" ${it.done ? 'checked' : ''}><span><b>${esc(it.t)}</b><small>${it.estMins || 45} min · ${it.done ? 'done ' + (it.doneAt ? K.fmtD(it.doneAt) : '') : 'due ' + (it.due ? K.fmtD(it.due) : 'unscheduled')}</small></span></label>`).join('')}</div>
             <div class="row xs"><input data-traddinp="${esc(tr.id)}" placeholder="Add item, e.g. Lec 19: Variational autoencoders (45m)"><button class="btn sm ghost" data-act="tr-additem" data-id="${esc(tr.id)}">+ Add</button></div>
@@ -666,13 +717,32 @@ var VK_TRACKS = (function () {
     });
 
     Object.assign(X.acts, {
+      'vk-cap'(){
+        const input=document.getElementById('vkCapacity')
+        if(!input.value||!input.checkValidity())return K.toast('Enter 0 to 1440 minutes.')
+        setCapacity(K.S(),K.nowIST().date,Number(input.value));K.save();K.render()
+      },
+      'vk-reset'(){setCapacity(K.S(),K.nowIST().date,null);K.save();K.render()},
+      'vk-part'(a){
+        const [tid,id]=a.dataset.key.split(':'),tr=K.S().tracks[tid],it=tr.items.find(o=>o.id===id)
+        if(!it||it.done)return
+        const minutes=Number(a.dataset.duration),date=K.nowIST().date
+        if(minutes<1||minutes+(it.progress||0)>=(it.estMins||45))return
+        it.progress=(it.progress||0)+minutes
+        it.parts ||= {};it.parts[date]=(it.parts[date]||0)+minutes
+        tr.ts=K.ts();K.save();K.render();K.toast('Progress recorded. Timer totals stay separate.')
+      },
+      'vk-priority'(a){
+        const tr=K.S().tracks[a.dataset.id];tr.priority=tr.priority==='high'?'normal':'high'
+        tr.ts=K.ts();K.save();K.render()
+      },
       'tr-rebalance-all'() {
-        const res = rebalanceTrack(K.S(), 'all', K.nowIST().date);
+        const res = rebalanceTrack(K.S(), 'all', K.nowIST().date,K.nowIST().mins,K.C);
         if (!res.ok) return K.toast(res.error);
         K.save(); K.toast(res.summary); K.render();
       },
       'tr-rebal-one'(a) {
-        const res = rebalanceTrack(K.S(), a.dataset.id, K.nowIST().date);
+        const res = rebalanceTrack(K.S(), a.dataset.id, K.nowIST().date,K.nowIST().mins,K.C);
         if (!res.ok) return K.toast(res.error);
         K.save(); K.toast(res.summary); K.render();
       },

@@ -267,7 +267,7 @@ async function sendProactivePushes(S, tgLog, n, chatId) {
   const deep1Done = !!(S.days && S.days[n.date] && S.days[n.date].items && S.days[n.date].items.deep1 && S.days[n.date].items.deep1.v);
   const fMins = (S.focus || []).filter(f => f.d === n.date && f.kind === 'study').reduce((a, f) => a + (f.mins || 0), 0);
   if (C.dayTypeOf(S.settings, n.date) !== 'sunday' && n.mins >= deepCheckMin && n.mins <= deepCheckMin + 120 && !deep1Done && fMins < 25 && tgLog.deepNudgeDate !== n.date) {
-    const q0 = T.todayStudyQueue(S, n.date).queue[0];
+    const q0 = T.todayStudyQueue(S, n.date,n.mins,C).queue[0];
     await tgCall('sendMessage', {
       chat_id: chatId,
       text: `Deep study block 1 isn't logged yet${q0 ? ` (up next: ${q0.shortTrack} — ${q0.title})` : ''}. Start a 25-min timer now or shift the block to evening?`,

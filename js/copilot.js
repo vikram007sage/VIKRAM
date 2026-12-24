@@ -152,7 +152,7 @@ var VK_COPILOT = (function () {
     const mins = T.toMin(hmNow || '09:00');
     const blocks = C.blocksOf(S.settings, today);
     const cur = C.currentBlock(blocks, mins);
-    const q = T.todayStudyQueue(S, today);
+    const q = T.todayStudyQueue(S, today,mins,C);
     const tracks = T.activeTracks(S).map(tr => {
       const open = (tr.items || []).filter(i => !i.done);
       const over = open.filter(i => i.due && i.due < today).length;
@@ -210,7 +210,7 @@ var VK_COPILOT = (function () {
       return Object.assign({ badge: res.ok ? `📚 New track · ${res.track.title}` : '⚠ Track error' }, res);
     }
     if (name === 'rebalance_track') {
-      const res = T.rebalanceTrack(S, args.track_id || 'all', today);
+      const res = T.rebalanceTrack(S, args.track_id || 'all', today,nowMins,C);
       return Object.assign({ badge: res.ok ? `⇄ Rebalanced ${res.tracksRebalanced} track(s)` : '⚠ Rebalance error' }, res);
     }
     if (name === 'update_today_block') {
@@ -471,7 +471,7 @@ var VK_COPILOT = (function () {
       const key = providers().length, mod = getModel(), hist = getHist();
       dr.innerHTML = `
         <div class="cp-head">
-          <div><b>✦ Vikram Copilot</b><small class="muted">Type plan to see your day</small></div>
+          <div><b>✦ Vikram Copilot</b><small class="muted">Try “I have 30 minutes today”</small></div>
           <div class="row" style="margin:0;align-items:center">
             <select aria-label="Groq model" title="Groq model" id="cpModel" class="cp-sel">${ALLOWED_MODELS.map(([id, lbl]) => `<option value="${id}" ${id === mod ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
             <button class="btn sm ghost" id="cpClear" title="Clear chat">↺</button>

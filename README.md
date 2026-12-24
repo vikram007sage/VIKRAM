@@ -8,6 +8,16 @@ I built Vikram to plan study blocks around changing goals, keep track of reminde
 
 [Connect optional AI providers and Telegram](ASSISTANT.md). The background worker requires private sync and credentials. The planner works without them.
 
+## When I only have 25 minutes
+
+Open Today and enter the time left, or type “I only have 25 minutes today” in Ask. The planner uses scheduled prep blocks and removes overlaps with fixed activities. A daily limit can reduce that time. Add study blocks in Schedule to increase it.
+
+Preview the next seven days before rebalancing. Deadlines come first. For equal deadlines, high priority goes first. A session can cover part of a longer lesson. Logging that part reduces the work left without adding time to the focus timer. Rebalance updates dates for items that fit and leaves target deadlines alone.
+
+Weekly review compares the same elapsed weekdays, shows completed lessons and partial work, and carries forward your last saved change. Use the suggestion or write your own. Missing timer history can mean work went unrecorded.
+
+Run `node --test evals/*.test.cjs` for planning, assistant and feed checks.
+
 ## Did I come back to study?
 
 Open [Weekly review](https://vikram007sage.github.io/VIKRAM/#review). Version 3.0.2 separates days when Today opened from days with recorded study time. Download the week to compare visits, sessions and minutes. The CSV omits journal text and task names. Missing history is ambiguous. No public retention improvement is claimed.
