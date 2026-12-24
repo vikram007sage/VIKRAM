@@ -4,7 +4,7 @@
 
 ## Optional AI
 
-Open **AI connections** inside chat. Select a provider, enter its key and save. Repeat for any backup you want. The order is Groq, OpenAI, then Gemini. The model picker applies to Groq. If a call fails, the next configured provider receives the conversation and planner context. Account limits and charges apply. Remove a provider here to stop using it. Browser keys live in local storage. Use a personal device. A browser key cannot power a background worker.
+Open **AI connections** inside chat. Select a provider, enter its key and save. Repeat for any backup you want. The order is Groq, OpenAI, then Gemini. The model picker applies to Groq. If a call fails, the next configured provider receives the conversation and planner context. Account limits and charges apply. Remove a provider here to stop using it. Browser AI keys use session storage. Existing saved provider keys move to the current tab when the new app loads. Remove keys in AI connections when finished, especially if you restore browser sessions. Use a personal device. A browser key cannot power a background worker.
 
 ## Telegram while the app is closed
 

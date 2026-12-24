@@ -1,5 +1,7 @@
 # VIKRAM
 
+**3.3.1** · Run `npm ci --ignore-scripts`, then `node --test evals/*.test.cjs`. AI provider keys now last for the tab session. The optional email reader uses plain text only. Private sync and notifications require separate setup.
+
 [Open the planner](https://vikram007sage.github.io/VIKRAM/) · [Case study](https://vikram-aryanrajak.vercel.app/)
 
 ## My plan changed. What do I do now?

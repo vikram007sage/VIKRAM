@@ -1,0 +1,11 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {parseAlert}=require('../push/scout.js')
+test('Only bounded plain text and subject are retained from a synthetic alert',async()=>{
+ const source=Buffer.from(['Subject: Internship','MIME-Version: 1.0','Content-Type: multipart/alternative; boundary=demo','','--demo','Content-Type: text/plain','','A role in product','--demo','Content-Type: text/html','','<p>Markup</p>','--demo--',''].join('\r\n'))
+ const result=await parseAlert(source)
+ assert.equal(result.subject,'Internship')
+ assert.equal(result.text.trim(),'A role in product')
+ assert.deepEqual(Object.keys(result),['subject','text'])
+ assert.equal((await parseAlert(Buffer.alloc(250001))).text,'')
+})

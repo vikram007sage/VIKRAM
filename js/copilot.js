@@ -417,15 +417,23 @@ var VK_COPILOT = (function () {
     let OPEN = false, BUSY = false, PENDING_CONFIRM = null;
 
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const getKey = () => (localStorage.getItem(KEY_LS) || '').trim();
-    const setKey = v => { if (v) localStorage.setItem(KEY_LS, v.trim()); else localStorage.removeItem(KEY_LS); };
+    // Move legacy keys once. Keep history, preferences and schedule in their existing stores.
+    for (const key of [KEY_LS,'vk_key_OpenAI','vk_key_Gemini']) {
+      const legacy=localStorage.getItem(key);
+      if (legacy) {
+        if (!sessionStorage.getItem(key)) sessionStorage.setItem(key,legacy);
+        localStorage.removeItem(key);
+      }
+    }
+    const getKey = () => (sessionStorage.getItem(KEY_LS) || '').trim();
+    const setKey = v => { if (v) sessionStorage.setItem(KEY_LS, v.trim()); else sessionStorage.removeItem(KEY_LS); };
     const getModel = () => localStorage.getItem(MOD_LS) || 'openai/gpt-oss-20b';
     const providers=()=>Object.keys(A.providers).map(provider=>({provider,
-      key:provider==='Groq'?getKey():(localStorage.getItem('vk_key_'+provider)||''),
+      key:provider==='Groq'?getKey():(sessionStorage.getItem('vk_key_'+provider)||''),
       model:provider==='Groq'&&ALLOWED_MODELS.some(m=>m[0]===getModel())?getModel():undefined
     })).filter(a=>a.key);
     const keyPanel=()=>`<details class="cp-keybox"><summary>AI connections · ${providers().map(p=>p.provider).join(' → ')||'planner only'}</summary>
-      <p class="small">Optional. Add one key per service. If one fails, the next receives your chat and planning context. Provider charges may apply. Keys stay in this browser and go only to their provider. Avoid shared devices.</p>
+      <p class="small">Optional. Add one key per service. If one fails, the next receives your chat and planning context. Provider charges may apply. Keys last for this tab session and go only to the selected providers. Remove them before leaving a shared device.</p>
       <div class="row xs"><select id="cpProvider"><option>Groq</option><option>OpenAI</option><option>Gemini</option></select><input id="cpKeyInp" type="password" autocomplete="off" placeholder="API key"><button class="btn sm" id="cpKeySave">Save</button><button id="cpRemove" class="btn sm ghost">Remove</button></div></details>`;
     const getHist = () => { try { return JSON.parse(localStorage.getItem(HIST_LS) || '[]'); } catch (e) { return []; } };
     const setHist = h => { try { localStorage.setItem(HIST_LS, JSON.stringify(h.slice(-24))); } catch (e) { } };
@@ -506,8 +514,8 @@ var VK_COPILOT = (function () {
       function changeKey(value){
         const provider=document.getElementById('cpProvider').value;
         if(provider==='Groq')setKey(value);
-        else if(value)localStorage.setItem('vk_key_'+provider,value);
-        else localStorage.removeItem('vk_key_'+provider);
+        else if(value)sessionStorage.setItem('vk_key_'+provider,value);
+        else sessionStorage.removeItem('vk_key_'+provider);
         renderDrawer(); K.toast(provider+(value?' saved':' removed'));
       }
       document.getElementById('cpKeySave').onclick=()=>{const value=document.getElementById('cpKeyInp').value.trim();if(value)changeKey(value)};
@@ -726,7 +734,7 @@ var VK_COPILOT = (function () {
       'cp-savekey'() {
         const inp = document.getElementById('moreGroqKey');
         if (!inp || !inp.value.trim()) return K.toast('Paste a Groq key (gsk_...)');
-        setKey(inp.value.trim()); K.toast('Groq key saved locally'); K.render();
+        setKey(inp.value.trim()); K.toast('Groq key saved for this tab'); K.render();
       },
       'cp-clearkey'() { setKey(''); K.toast('Local Groq key removed'); K.render(); },
       'oq-parse'() {
