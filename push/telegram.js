@@ -3,6 +3,7 @@
    Secrets come ONLY from environment variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, GROQ_API_KEY, DATA_TOKEN, DATA_REPO, SMTP_USER, SMTP_PASS. */
 'use strict';
 
+const outreachEnabled=process.env.ENABLE_OUTREACH==='true';
 const Scout=require('./scout.js');
 const fs = require('fs');
 const path = require('path');
@@ -132,7 +133,7 @@ async function reserve(id){
 
 async function processUpdates(S, tgLog, n) {
   if (!TELEGRAM_BOT_TOKEN) return { stateDirty: false, logDirty: false, chatId: TELEGRAM_CHAT_ID || tgLog.chatId || '' };
-  const offset = (tgLog.offset || 0) + 1;
+  const offset = Math.max((tgLog.offset || 0) + 1,Number(process.env.TELEGRAM_INITIAL_OFFSET || 0));
   const res = await tgCall('getUpdates', { offset, timeout: IS_DAEMON ? 4 : 0, allowed_updates: ['message', 'callback_query'] });
   const updates = (res && res.result) || [];
   let stateDirty = false, logDirty = false;
@@ -151,6 +152,10 @@ async function processUpdates(S, tgLog, n) {
         continue;
       }
       const data = String(cb.data || '');
+      if (!outreachEnabled && data.startsWith('out_')) {
+        await tgCall('answerCallbackQuery',{callback_query_id:cb.id,text:'Outreach is paused.'});
+        continue;
+      }
       if (data.startsWith('out_approve:')) {
         const id = data.split(':')[1];
         const d = S.outreachQueue && S.outreachQueue[id];
@@ -204,6 +209,7 @@ async function processUpdates(S, tgLog, n) {
     if (!msg || !msg.text) continue;
     const chatId = String(msg.chat.id);
     const text = msg.text.trim();
+    if (/^pair-[a-f0-9]{12}$/.test(text)) continue;
 
     if (!TELEGRAM_CHAT_ID || chatId!==TELEGRAM_CHAT_ID || msg.chat.type!=='private' || String(msg.from?.id)!==chatId)continue;
     const accounts=['Groq','OpenAI','Gemini'].map(provider=>({provider,key:process.env[provider.toUpperCase()+'_API_KEY']})).filter(a=>a.key);
@@ -280,7 +286,7 @@ async function sendProactivePushes(S, tgLog, n, chatId) {
   }
 
   // 4. Pending outreach drafts needing inline HITL approval buttons
-  const unnotifiedDrafts = T.listOutreachQueue(S, 'pending_approval').filter(d => !d.tgNotified).slice(0, 3);
+  const unnotifiedDrafts = !outreachEnabled ? [] : T.listOutreachQueue(S, 'pending_approval').filter(d => !d.tgNotified).slice(0, 3);
   for (const d of unnotifiedDrafts) {
     await tgCall('sendMessage', {
       chat_id: chatId,
@@ -312,6 +318,7 @@ async function runCycle() {
     if (me && me.ok) console.log(`Verified Telegram bot: @${me.result.username} (id: ${me.result.id})`);
   }
   const stObj = await loadRemoteOrLocal('state.json', defaultState(n.date));
+  if (stObj.remote && !stObj.sha) throw Error('Sync your private plan before starting.');
   const S = stObj.json || defaultState(n.date);
   T.ensureContainers(S);
   C.setPlan(S.settings.seasonPlan);
@@ -320,7 +327,7 @@ async function runCycle() {
   const logObj = await loadRemoteOrLocal('tg-log.json', { offset: 0, chatId: TELEGRAM_CHAT_ID || '' });
   const tgLog = logObj.json || { offset: 0, chatId: TELEGRAM_CHAT_ID || '' };
 
-  const scanned=IS_DRY?false:await Scout.scan(S);
+  const scanned=!outreachEnabled||IS_DRY?false:await Scout.scan(S);
   if(!TELEGRAM_BOT_TOKEN||!/^\d+$/.test(TELEGRAM_CHAT_ID||'')){
     if(scanned)await saveRemoteOrLocal('state.json',S,stObj.sha,stObj.remote,'Update hiring alerts');
     return;

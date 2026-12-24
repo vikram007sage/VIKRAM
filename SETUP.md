@@ -53,25 +53,8 @@ Update both the cache version in `sw.js` and the displayed version in `js/config
 
 Every **Monday morning after 5:00** the same GitHub Action emails you a report on the week that just ended: average score against last week, verified focus hours, a day-by-day chart, what the numbers say (best and worst day, when you actually work, habits slipping and holding, a four-week trend), what you finished and learned, and one thing to fix next week. It is built from rules over your own data in `push/report.js`, with no AI and no outside service, so it keeps working without anyone touching it.
 
-It needs two repository secrets (steps 1 and 2 of the partner section below): `SMTP_USER` and `SMTP_PASS`. The report goes to `SMTP_USER` itself. To send it to a different address, add a secret `MY_EMAIL` and add the line `MY_EMAIL: ${{ secrets.MY_EMAIL }}` under `env:` in `.github/workflows/nudges.yml`.
+Use Actions secrets `SMTP_USER` and `SMTP_PASS`. The report goes only to `SMTP_USER`.
 
 Things that can stop it, and how to avoid them: a Gmail app password stops working if you change your Google password (make a new one and update `SMTP_PASS`); a fine-grained GitHub token for `vikram-data` expires on the date you chose (renew it before it expires); GitHub pauses scheduled workflows in repos with no activity for 60 days (the workflow already keeps itself alive).
 
-## Partner emails (optional, with consent)
-
-The strongest accountability is a person your phone can't silence. Once set up, the GitHub Action that sends your nudges also emails one accountability partner:
-
-- every **Sunday after 21:30**: your week's numbers (average score, verified focus hours, pledges kept, aptitude accuracy, stake owed, your plan for next week);
-- whenever you **log nothing for two full days**: a short note asking them to check on you (sent once per quiet spell, after noon on the third day).
-
-Setup (10 minutes, free):
-
-1. Use a Gmail account for sending (your own, or a new one just for VIKRAM). Turn on 2-Step Verification, then create an **App password** (Google Account → Security → App passwords). Copy the 16-character password.
-2. In the public `VIKRAM` repo → Settings → Secrets and variables → Actions → New repository secret, add:
-   - `SMTP_USER` = the Gmail address
-   - `SMTP_PASS` = the app password
-   - `PARTNER_EMAIL` = your partner's email
-   - `PARTNER_NAME` = their first name
-3. Tell your partner they'll get one email a week. Ask them to reply with one line every time.
-
-Remove any of these secrets to switch the emails off. Secrets are never visible in the public repo or the logs.
+Partner delivery is disabled in the personal workflow. See [the current assistant guide](ASSISTANT.md) for personal Gmail and Telegram checks.

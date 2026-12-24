@@ -46,7 +46,7 @@ test('morning once, delivery failure leaves reminder due, retry works',async()=>
  await tg.sendProactivePushes(S,log,n,'123')
  assert(r.tgSent)
 })
-test('only an owner approval for the exact pending draft can send, once',async()=>{
+test('paused outreach never sends, even with an old approval',async()=>{
  const d=jobs.draft(post),S=state(),data=tg.approval(d)
  S.outreachQueue[d.id]=d
  const cb=(id,action)=>({update_id:id,callback_query:{id:String(id),message:{chat:{type:'private',id:123}},from:{id:id===1?456:123},data:action}})
@@ -57,5 +57,5 @@ test('only an owner approval for the exact pending draft can send, once',async()
  return {json:async()=>({ok:true,result:url.endsWith('getUpdates')?[cb(1,data),cb(2,data+'x'),cb(3,data),cb(4,data)]:[]})}
  }
  await tg.processUpdates(S,{},n)
- assert.equal(sent,1);assert.equal(claims,1);assert.equal(d.status,'sent')
+ assert.equal(sent,0);assert.equal(claims,0);assert.equal(d.status,'pending_approval')
 })

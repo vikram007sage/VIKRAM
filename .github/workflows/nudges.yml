@@ -30,20 +30,18 @@ jobs:
         env:
           DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
           DATA_REPO: ${{ secrets.DATA_REPO || 'vikram007sage/vikram-data' }}
+          TELEGRAM_INITIAL_OFFSET: ${{ secrets.TELEGRAM_INITIAL_OFFSET }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          HIRING_LABEL: ${{ vars.HIRING_LABEL }}
-          HIRING_BOARDS: ${{ vars.HIRING_BOARDS }}
           VAPID_PUBLIC: ${{ secrets.VAPID_PUBLIC }}
           VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+          ENABLE_OUTREACH: 'false'
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          PARTNER_EMAIL: ${{ secrets.PARTNER_EMAIL }}
-          PARTNER_NAME: ${{ secrets.PARTNER_NAME }}
         run: |
           if [ -z "$DATA_TOKEN" ]; then
             echo "::warning::No DATA_TOKEN. Private assistant is disconnected."
@@ -52,11 +50,13 @@ jobs:
           echo "shift=1" >> "$GITHUB_ENV"
           end=$(( $(date +%s) + 19200 ))
           while [ "$(date +%s)" -lt "$end" ]; do
-            if [ -n "$VAPID_PRIVATE" ] && [ "$(date +%s)" -ge "${push_due:-0}" ]; then
-              timeout 60 node push/send.js || echo "::warning::Web push unavailable"
+            if { [ -n "$VAPID_PRIVATE" ] || [ -n "$SMTP_USER" ]; } && [ "$(date +%s)" -ge "${push_due:-0}" ]; then
+              timeout 60 node push/send.js || echo "::warning::Report or web push unavailable"
               push_due=$(( $(date +%s) + 285 ))
             fi
-            timeout 90 node push/telegram.js || echo "::warning::Private worker failed, retrying next cycle"
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              env -u SMTP_USER -u SMTP_PASS timeout 90 node push/telegram.js || echo "::warning::Private worker failed, retrying next cycle"
+            fi
             if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then sleep 40; else sleep 285; fi
           done
       - name: Start the next shift

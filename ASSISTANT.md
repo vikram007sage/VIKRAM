@@ -17,3 +17,11 @@ Open **AI connections** inside chat. Select a provider, enter its key and save. 
 ## Checks
 
 Run `npm ci --ignore-scripts` then `node --test evals/*.test.cjs`. Telegram, provider failures and SMTP use simulated responses. No live email is sent.
+
+## Personal delivery
+
+The scheduled worker runs Telegram and a Monday email report for the configured Gmail account. The personal report works without web push. Telegram polling starts only when both bot settings exist. Hiring scans, draft notifications, outreach delivery and partner email are disabled in the deployed workflow. The Telegram process receives no SMTP credentials.
+
+For Gmail, use SMTP_USER and SMTP_PASS in Actions secrets. Use a dedicated Google app password. Run the manual Gmail check to authenticate. Only check the send option if you want one message to the same address. Authentication alone does not prove inbox delivery.
+
+For Telegram, use a bot you own. The private pairing tool does not require you to share credentials in chat. Once connected, send /plan. Then try “I only have 25 minutes today” and set a reminder a few minutes ahead in IST. Reopen the app and sync to check that your change persisted. No model key is needed for these commands.

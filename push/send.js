@@ -78,8 +78,13 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
   const raw = require('fs').readFileSync(require('path').join(__dirname, '..', 'gita', 'c' + c + '.js'), 'utf8'); const V = JSON.parse(raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)); const v = V[i];
   return { at: when || '05:05', title: 'Gita ' + c + '.' + (i + 1), body: (v[4] || v[5]).slice(0, 300), tag: 'gita', url: './#gita' }; } catch (e) { return null; } }
 
-(async () => {
+async function run() {
   const now = NOW ? new Date(NOW) : new Date(), n = ist(now);
+  if(!STATE_FILE){
+    if(!DATA_TOKEN||!DATA_REPO)throw Error('Missing private sync configuration');
+    const repo=await fetch('https://api.github.com/repos/'+DATA_REPO,{headers:H});
+    if(!repo.ok||!(await repo.json()).private)throw Error('Private repository required');
+  }
   const { json: S, sha: stateSha } = await getFile('state.json'); if (!S) { console.log('no state yet'); return; }
   if (C.setPlan) C.setPlan(S.settings && S.settings.seasonPlan);
   const { json: log0, sha: logSha } = await getFile('push-log.json'); const log = log0 || {};
@@ -121,8 +126,12 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
     if (y2 >= C.START && n.mins >= 720 && !touched(S, y1) && !touched(S, y2) && !touched(S, n.date) && log.silentSent !== y1) {
       if (await mail(`${nm} has gone quiet`, `Hi ${pn},\n\n${nm} hasn't logged anything in VIKRAM for two days (${y2} and ${y1}). He asked for you to be told when this happens.\n\nA short call or message today would help him restart. The rule is simple: never miss three days in a row.\n\nVIKRAM`)) { log.silentSent = y1; mailed = true; }
     }
-  } catch (e) { console.log('mail error', e.message); }
+  } catch (e) { console.error('Personal report unavailable. Check Gmail authentication.'); process.exitCode=1; }
   if (DRY_RUN) { due.forEach(d => console.log('  would send', d.at, d.title)); return; }
+  if (!VAPID_PRIVATE || !VAPID_PUBLIC || !subs.length) {
+    if (mailed) await putFile('push-log.json',log,logSha,'personal report sent');
+    return;
+  }
   if (remChanged) await putFile('state.json', S, stateSha, 'nudger reminder flags');
   if (!due.length && !mailed) return; // no write, keeps the data repo quiet
   if (!due.length) { log.lastRun = now.toISOString(); await putFile('push-log.json', log, logSha, 'nudger mail'); return; }
@@ -134,4 +143,6 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
   }
   log.lastRun = now.toISOString(); log.sent = (log.sent || 0) + due.length * subs.length; log.dead = [...new Set([...(log.dead || []), ...dead])];
   await putFile('push-log.json', log, logSha, 'nudger run');
-})().catch(e => { console.log('nudger failed:', e.message); process.exit(1); });
+}
+module.exports={run};
+if(require.main===module)run().catch(()=>{console.error('Personal report or push failed. Check private sync and account settings.');process.exitCode=1;});
