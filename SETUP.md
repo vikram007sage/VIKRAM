@@ -1,24 +1,20 @@
-# VIKRAM setup (about 15 minutes, once)
+# VIKRAM setup
 
-You can use VIKRAM on your laptop right now: open `HARD SKILLS/VIKRAM/index.html` in Chrome.
-For phone + laptop sync and notifications, do the steps below once.
+[Open the published app](https://vikram007sage.github.io/VIKRAM/) to plan a day and review a week without connecting any services. For a local copy run `python -m http.server 8974 --bind 127.0.0.1` from a clean checkout and visit http://127.0.0.1:8974/. Browser storage is separate for each origin.
 
-## 1. Two GitHub repos
-1. **`vikram`** (public): the app. GitHub Pages needs a public repo on the free plan. It contains code and notes only; your personal data is never in it (`js/personal.js` and `_PRIVATE_DO_NOT_UPLOAD/` are git-ignored).
-2. **`vikram-data`** (private): your data. Tick "Add a README" when creating it.
+## 1. Optional private sync
 
-**Option A (easiest):** connect GitHub to Claude (claude.ai → Settings → Connectors → GitHub), create both repos, then tell Claude: *"Deploy VIKRAM to <your-username>/vikram"*. Claude pushes the code.
-**Option B (manual):** in `vikram` click **Add file → Upload files**, drag in everything inside `HARD SKILLS/VIKRAM` **except** `js/personal.js` and the `_PRIVATE_DO_NOT_UPLOAD` folder, then commit. Then create the notification job: **Add file → Create new file**, name it `.github/workflows/nudges.yml`, and paste in the contents of `workflow/nudges.yml` from this folder. (Windows protects `.github` folders, so the file is kept in `workflow/` on your PC.)
+Keep the app source and the private data repository separate. For a self-hosted copy, use a clean Git checkout of this public project and create a **private** repository named `vikram-data` with a README. Never upload a working folder with personal files, keys or exported state. Review the existing workflow in `.github/workflows/nudges.yml` before enabling it. The worker is optional.
 
-## 2. Turn on GitHub Pages
-`vikram` → Settings → Pages → Source: **Deploy from a branch** → `main` / `(root)` → Save.
-After a minute your app lives at **https://YOUR-USERNAME.github.io/vikram/**.
+## 2. GitHub Pages
 
-## 3. A token for sync (stays on your devices)
+Use the existing installation or publish your own clean copy from the root of your main branch. Test the HTTPS page before connecting any accounts. Only give a sync token to an installation you trust and control.
+
+## 3. A token for private sync
 GitHub → your photo → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate:
 - Repository access: **Only select repositories → vikram-data**
 - Permissions: **Contents: Read and write**
-- Expiration: the longest offered (put a reminder to renew)
+- Expiration: choose a limited lifetime and set a renewal reminder
 Copy the token.
 
 ## 4. Connect each device
@@ -47,21 +43,21 @@ Put VIKRAM where Instagram was. Move Instagram to the last screen and set a 20-m
 **More → Download vikram-alarms.ics** → Google Calendar on the laptop → Settings → **Import & export** → Import into a new calendar called VIKRAM. Every block of the next 62 days gets an alert at its exact start time (5:00 wake, 13:30 lab, 20:45 phone away, 21:00 sleep) on phone and laptop. Re-download once a month (a roadmap task reminds you).
 
 ## Updating
-New content from Claude lands in this folder and the repo. After each update, bump `VERSION` in `sw.js` so phones fetch the new files; VIKRAM refreshes itself on the next open.
+Update both the cache version in `sw.js` and the displayed version in `js/config.js`. Reopen the app and confirm the new version before testing.
 
 ## Privacy
-- Personal data: your browser + your private `vikram-data` repo only. Every sync is a commit, so the repo's history is also a backup.
+- Sync commits may retain previous data in Git history. A saved sync token remains accessible to scripts on this origin. Optional chat, mail and bot features send data to the configured services. See [assistant settings](ASSISTANT.md).
 - The token can only touch `vikram-data`. If a phone is lost: revoke the token on GitHub and make a new one.
 
-## Your weekly report by email (set up once, runs forever)
+## Your weekly report by email
 
 Every **Monday morning after 5:00** the same GitHub Action emails you a report on the week that just ended: average score against last week, verified focus hours, a day-by-day chart, what the numbers say (best and worst day, when you actually work, habits slipping and holding, a four-week trend), what you finished and learned, and one thing to fix next week. It is built from rules over your own data in `push/report.js`, with no AI and no outside service, so it keeps working without anyone touching it.
 
 It needs two repository secrets (steps 1 and 2 of the partner section below): `SMTP_USER` and `SMTP_PASS`. The report goes to `SMTP_USER` itself. To send it to a different address, add a secret `MY_EMAIL` and add the line `MY_EMAIL: ${{ secrets.MY_EMAIL }}` under `env:` in `.github/workflows/nudges.yml`.
 
-Things that can stop it, and how to avoid them: a Gmail app password stops working if you change your Google password (make a new one and update `SMTP_PASS`); a fine-grained GitHub token for `vikram-data` expires on the date you chose (pick "No expiration" or renew it); GitHub pauses scheduled workflows in repos with no activity for 60 days (the workflow already keeps itself alive).
+Things that can stop it, and how to avoid them: a Gmail app password stops working if you change your Google password (make a new one and update `SMTP_PASS`); a fine-grained GitHub token for `vikram-data` expires on the date you chose (renew it before it expires); GitHub pauses scheduled workflows in repos with no activity for 60 days (the workflow already keeps itself alive).
 
-## Partner emails (optional, recommended)
+## Partner emails (optional, with consent)
 
 The strongest accountability is a person your phone can't silence. Once set up, the GitHub Action that sends your nudges also emails one accountability partner:
 

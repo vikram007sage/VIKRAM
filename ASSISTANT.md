@@ -16,4 +16,4 @@ Open **AI connections** inside chat. Select a provider, enter its key and save. 
 
 ## Checks
 
-Run `npm ci --ignore-scripts` then `node --test evals/assistant.test.cjs evals/break.test.cjs`. Telegram, provider failures and SMTP use simulated responses. No live email is sent.
+Run `npm ci --ignore-scripts` then `node --test evals/*.test.cjs`. Telegram, provider failures and SMTP use simulated responses. No live email is sent.
