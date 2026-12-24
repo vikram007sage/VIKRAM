@@ -38,28 +38,28 @@ test('preference prioritises saved articles and ignores unknown topics',()=>{
   assert.deepEqual(Array.from(ext.live.cache.interests),['sci']);
 });
 test('slow news does not block fresh articles or cause duplicate fills', async () => {
-  const {ext,requests,events}=setup(true,url=>url.includes('generator=search') ?
+  const {ext,requests,events}=setup(true,url=>url.includes('generator=categorymembers') ?
     pages('Mars') : new Promise(()=>{}));
   ext.live.refill();
   await wait();
-  assert.equal(requests.filter(u=>u.includes('generator=search')).length,1);
+  assert.equal(requests.filter(u=>u.includes('generator=categorymembers')).length,3);
   assert.ok(events.includes('vikram:fresh'));
   assert.equal(ext.liveTake('wiki').title,'Mars');
   assert.equal(ext.liveTake('wiki'),null);
 });
-test('previously read topic falls back to discovery', async () => {
+test('previously read topic is not served again', async () => {
   const {ext}=setup(true,url=>url.includes('generator=random') ? pages('Venus') :
-    url.includes('generator=search') ? pages('Mars') : null);
+    url.includes('generator=categorymembers') ? pages('Mars') : null);
   ext.live.cache.seen['w:Mars']=1;
   await wait();
-  assert.equal(ext.liveTake('wiki').title,'Venus');
+  assert.equal(ext.liveTake('wiki'),null);
 });
 test('source outage leaves the local fallback available',async()=>{
   const {ext}=setup(true,()=>{throw Error('source offline')});
   await wait();
   assert.equal(ext.liveTake('wiki'),null);
 });
-test('break excludes quiz cards even with no network',()=>{
+test('break falls back to reading when the quiz module is unavailable',()=>{
   const src=read('app');
   const code=src.slice(src.indexOf('const Reels ='),src.indexOf('Reels.saveSoon =')).split("window.addEventListener('vikram:fresh'")[0];
   const reels=vm.runInNewContext(code+'; Reels',{LS:{get:(k,d)=>d,set(){}},EXT:{},

@@ -46,7 +46,7 @@ var VK_CONTENT = (function () {
         { s: '07:00', e: '09:30', t: 'Full timed mock / weekly test', k: 'prep', items: ['deep1'], nudge: 'Sunday mock. Treat it like the real OA.' },
         { s: '09:30', e: '10:00', t: 'Breakfast', k: 'break', items: [] },
         { s: '10:00', e: '11:30', t: 'Weekly review + plan + backup', k: 'mind', items: ['review'], nudge: 'Weekly review: what worked, what derailed you, plan next week.' },
-        { s: '11:30', e: '13:30', t: 'Free / outreach / build', k: 'prep', items: [] },
+        { s: '11:30', e: '13:30', t: 'Free / build', k: 'prep', items: [] },
         { s: '13:30', e: '17:30', t: 'Free afternoon (outdoors, people, hobby)', k: 'free', items: ['noNap'] }
       ]).concat(evening)
     }
@@ -339,7 +339,7 @@ var VK_CONTENT = (function () {
       { s: '20:00', e: '20:30', t: 'Reading', k: 'mind', items: ['reading'] }]).concat(night('20:30', '21:00')) }
   });
   const SEASONS = [
-    { id: 'placement', n: 'Placement prep', g: 'Crack the job: aptitude, cases, projects, outreach.', types: ['study', 'class', 'sunday'].filter(k => SCHEDULES[k]).concat(Object.keys(SCHEDULES).filter(k => !['study', 'class', 'sunday', 'work', 'weekend', 'road', 'examday'].includes(k))), type: defaultDayType },
+    { id: 'placement', n: 'Placement prep', g: 'Crack the job: aptitude, cases and projects.', types: ['study', 'class', 'sunday'].filter(k => SCHEDULES[k]).concat(Object.keys(SCHEDULES).filter(k => !['study', 'class', 'sunday', 'work', 'weekend', 'road', 'examday'].includes(k))), type: defaultDayType },
     { id: 'job', n: 'Job + gym year', g: 'Do the job well, build a strong body, save money, keep learning.', types: ['work', 'weekend'], type: ds => { const wd = new Date(ds + 'T00:00:00').getDay(); return wd === 0 || wd === 6 ? 'weekend' : 'work'; } },
     { id: 'travel', n: 'Travel year', g: 'See the world, write about it, and decide: UPSC or MBA.', types: ['road', 'weekend'], type: () => 'road' },
     { id: 'exam', n: 'UPSC / MBA prep', g: 'One exam, full focus, same discipline.', types: ['examday', 'weekend'], type: ds => new Date(ds + 'T00:00:00').getDay() === 0 ? 'weekend' : 'examday' }

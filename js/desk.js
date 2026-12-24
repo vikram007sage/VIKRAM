@@ -48,7 +48,7 @@
   // ---------- search ----------
   let Q = '';
   function results(q) { q = q.toLowerCase(); const out = [], hit = s => String(s || '').toLowerCase().includes(q), S = K.S();
-    [['today', 'Today'], ['prep', 'Prep · roadmap and notes'], ['feed', 'Feed'], ['gita', 'Gita'], ['life', 'Life · habits and books'], ['learn', 'Learn · history, French, chess, words'], ['outreach', 'Outreach'], ['review', 'Weekly review'], ['seasons', 'Seasons · habits and goals'], ['write', 'Writing desk'], ['resources', 'Free resources'], ['more', 'Settings']].forEach(t => { if (hit(t[1])) out.push(['Screen', t[1], `data-act="go-tab" data-k="${t[0]}"`]); });
+    [['today', 'Today'], ['prep', 'Prep · roadmap and notes'], ['feed', 'Feed'], ['gita', 'Gita'], ['life', 'Life · habits and books'], ['learn', 'Learn · history, French, chess, words'], ['review', 'Weekly review'], ['seasons', 'Seasons · habits and goals'], ['write', 'Writing desk'], ['resources', 'Free resources'], ['more', 'Settings']].forEach(t => { if (hit(t[1])) out.push(['Screen', t[1], `data-act="go-tab" data-k="${t[0]}"`]); });
     (C.MODULES || []).forEach(m => { if (hit(m.c + ' ' + m.t)) out.push(['Notes', m.c + ' · ' + m.t + (m.local ? '' : ' (not written yet)'), m.local ? `href="${m.local}"` : '']); });
     (C.TASKS || []).forEach(t => { if (hit(t.t)) out.push(['Task', t.t, 'data-act="go-tab" data-k="prep"']); });
     C.HABITS.forEach(h => { if (hit(h.t)) out.push(['Habit', h.t, 'data-act="go-tab" data-k="seasons"']); });

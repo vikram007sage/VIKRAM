@@ -346,7 +346,7 @@ var VK_COPILOT = (function () {
     const quick=A.local(messages.at(-1).content,env,T);
     if(quick)return quick;
     accounts=accounts || (apiKey?[{provider:'Groq',key:apiKey,model:chosenModel}]:[]);
-    if(!accounts.length)return {reply:'Try “plan”, “move study to 20:00” or “remind me at 18:00 to review outreach”. For other questions add a provider above.',badges:['Planner']};
+    if(!accounts.length)return {reply:'Try “plan”, “move study to 20:00” or “remind me at 18:00 to read a chapter”. For other questions add a provider above.',badges:['Planner']};
     const ctx = buildContext(env.S, env.C, env.today, env.hmNow);
     const sys = buildSystemPrompt(ctx);
 
@@ -571,7 +571,7 @@ var VK_COPILOT = (function () {
       const hasKey = !!getKey();
       return `<div class="card"><h3>Vikram Copilot & Telegram (@Vikram_sage_bot)</h3>
         <p class="small">Type plan, set reminders or shift a study block without a key. Open AI connections in chat to add Groq, OpenAI and Gemini.</p>
-        <p class="small">Telegram needs a private worker linked to your sync repository. <a href="https://github.com/vikram007sage/VIKRAM/blob/main/ASSISTANT.md" target="_blank" rel="noopener">Connect the bot and job alerts</a>. Once connected send /plan in your private chat.</p>
+        <p class="small">Telegram needs a private worker linked to your sync repository. <a href="https://github.com/vikram007sage/VIKRAM/blob/main/ASSISTANT.md" target="_blank" rel="noopener">Connect the bot</a>. Once connected send /plan in your private chat.</p>
         <div class="row"><button class="btn sm ghost" data-act="cp-open">✦ Open Copilot drawer</button></div></div>`;
     });
 
@@ -663,7 +663,7 @@ var VK_COPILOT = (function () {
         const pending=T.listOutreachQueue(S,'pending_approval').length
         const card=document.createElement('section')
         card.id='vkBrief';card.className='card'
-        card.innerHTML='<div class="eyebrow">Your day · IST</div><h3>'+esc(plan.reply.split('\n')[1])+'</h3><details><summary>See my plan and reminders</summary><p style="white-space:pre-line" class="small">'+esc(plan.reply)+'</p></details><div class="row"><button class="btn sm" data-act="cp-open">Change my plan</button><button class="btn sm ghost" data-act="go-tab" data-k="outreach">Outreach · '+pending+' waiting</button></div>'
+        card.innerHTML='<div class="eyebrow">Your day · IST</div><h3>'+esc(plan.reply.split('\n')[1])+'</h3><details><summary>See my plan and reminders</summary><p style="white-space:pre-line" class="small">'+esc(plan.reply)+'</p></details><div class="row"><button class="btn sm" data-act="cp-open">Change my plan</button><button class="btn sm ghost" data-act="go" data-to="review">Review my week</button></div>'
         document.getElementById('view').prepend(card)
       }
       if (tab !== 'outreach'  || !K) return;
@@ -764,8 +764,7 @@ var VK_COPILOT = (function () {
 
     X.boot.push(kit => {
       K = kit;
-      checkJobs();
-      setInterval(()=>checkJobs(),60000);
+
       ensureDrawer();
       // Add topbar "✦ Ask" button next to search icon
       const hs = document.querySelector('.hsearch');

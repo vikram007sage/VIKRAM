@@ -126,7 +126,7 @@
   // ================= UI shell =================
   let TAB = location.hash.replace('#', '') || 'today';
   const EXT = window.VK_EXT || { views: {}, binds: {}, acts: {}, tabs: [] };
-  const tabs = ['today', 'prep', 'feed', 'life', 'more', 'outreach', 'learn', 'review', 'resources'].concat(EXT.tabs);
+  const tabs = ['today', 'prep', 'feed', 'life', 'more', 'learn', 'review', 'resources'].concat(EXT.tabs);
   let FRESH = true;
   function go(t) { FRESH = true; TAB = tabs.includes(t) ? t : 'today'; try { history.replaceState(null, '', location.pathname + location.search + '#' + TAB); } catch (e) { } render(); window.scrollTo(0, 0); }
   window.addEventListener('hashchange', () => { const t = location.hash.replace('#', ''); if (t !== TAB && tabs.includes(t)) { TAB = t; FRESH = true; render(); } });
@@ -181,7 +181,6 @@
     <h3 class="h">${C.seasonAt(ds).id === 'placement' && !C.planOver(ds) ? 'Placement tasks' : 'Your goals'}</h3>
     <div class="card list">${tasks.length ? tasks.map(t => taskRow(t, ds)).join('') : `<p class="muted">${ds < C.START ? 'The roadmap starts on 1 December. First task: ' + esc(C.TASKS[0].t) + '.' : 'Nothing due in the next 3 days. Do a timed set or a math sprint.'}</p>`}</div>
     ${S.comeback.active ? '' : weekCard(ds)}
-    ${Out.windowOpen(ds) ? `<div class="drills"><button class="btn" data-act="go" data-to="outreach">Outreach · ${Out.sentOn(ds)}/${VK_OUTREACH.QUOTA} sent · ${Out.due(ds).length} follow-up${Out.due(ds).length === 1 ? '' : 's'} due</button></div>` : ''}
     ${Learn.today(ds)}
     <div class="drills"><button class="btn" data-act="cards">Flashcards · ${Cards.due(ds).length} due</button><button class="btn ghost" data-act="quiz" data-mode="quick">Quick 5</button><button class="btn ghost" data-act="mathgo">Math sprint</button></div>
     <div class="row-between"><h3 class="h">Timeline</h3><button class="btn sm ghost" data-act="go-tab" data-k="schedule">✎ Change schedule</button></div>
@@ -208,7 +207,6 @@
     <div class="card"><div class="row-between"><div><h3>Math sprint</h3><small class="muted">120 seconds · + − × ÷ · Zetamac-style · best ${best}</small></div><button class="btn" data-act="mathgo">Start</button></div>${spark(recent.map(m => m.score))}</div>
     ${practiceCard(ds)}
     <div class="card"><div class="row-between"><div><h3>Go further</h3><small class="muted">${VK_RESOURCES.reduce((a, g) => a + g.r.length, 0)} free outside resources, sorted by area</small></div><button class="btn" data-act="go" data-to="resources">Open</button></div></div>
-    <div class="card"><div class="row-between"><div><h3>Outreach</h3><small class="muted">${VK_COMPANIES.LIST.length} target companies · ${Object.keys(S.contacts).length} contacts · ${S.sent.length} emails sent</small></div><button class="btn" data-act="go" data-to="outreach">Open</button></div></div>
     <h3 class="h">Deadlines</h3>
     ${Object.keys(months).sort().map(k => `<details ${k <= ds.slice(0, 7) || k === addDays(ds, 20).slice(0, 7) ? 'open' : ''}><summary>${new Date(k + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })} <small>${months[k].filter(taskDone).length}/${months[k].length}</small></summary><div class="list">${months[k].map(t => taskRow(t, ds)).join('')}</div></details>`).join('')}
     <h3 class="h">Notes library</h3>
@@ -246,7 +244,7 @@
     // which kind of card sits at position n (a fixed rhythm, so the mix never clumps)
     kind(n) { return ['card', 'wiki', 'card', 'q', 'gita', 'card', 'word', 'fr', 'wiki', 'card', 'en', n % 24 === 11 ? 'chess' : 'story'][n % 12]; },
     make(n) {
-      let k = this.relax ? 'wiki' : this.kind(n), it = null; const lv = EXT.liveTake;
+      let k = this.relax ? ['wiki','card','wiki','gita',LS.get('vk_math',true)?'q':'card','wiki','card','wiki'][n%8] : this.kind(n), it = null; const lv = EXT.liveTake;
       if (k === 'wiki' || k === 'gita' || k === 'fr' || k === 'en') { it = lv ? lv(k) : null; if (!it) k = k === 'fr' ? 'frb' : k === 'en' ? 'word' : 'card'; }
       if (k === 'q') { if (typeof VK_PRACTICE === 'undefined') k = 'card'; else { it = VK_PRACTICE.one(); this.qmap[n] = it; } }
       if (k === 'chess') { if (typeof VK_PUZZLES === 'undefined') k = 'card'; else { const P = VK_PUZZLES.mixed, puz = S.chess.puz || {}, open = P.filter(p => !puz[p.id]); it = (open.length ? open : P)[Math.floor(n / 24) % (open.length || P.length)]; this.qmap[n] = it; } }
@@ -254,7 +252,9 @@
       if (k === 'word') { const A = allWords(); it = A[(n * 13 + 5) % A.length]; }
       if (k === 'frb') { const all = VK_FRENCH.UNITS.flatMap(u => u.w); it = all[(n * 7 + 3) % all.length]; }
       if (k === 'card') {
-        const P = this.relax ? feedPool().filter(c => c.k !== 'apt') : feedPool();
+        const pool=feedPool();
+        let P = this.relax ? pool.filter(c => c.k !== 'apt' && (c.k!=='mind'||EXT.live?.cache.interests?.includes('psych'))) : pool;
+        if(!P.length)P=pool.filter(c=>c.k!=='apt');
         const key = this.relax ? 'vikram_break_s' : 'vikram_feed_s';
         const si = LS.get(key, Math.floor(Math.random() * P.length));
         LS.set(key, (si + 1) % P.length);
@@ -269,7 +269,7 @@
         return this.wrap('card', n, this.top(it.k), `<div class="eyebrow">${it.lib ? 'From the originals' : RK[it.k][0]}</div><h2 class="${it.lib ? 'quote' : ''}">${esc(it.q)}</h2><div class="rtxt ${hide ? 'rhide' : ''}">${esc(it.a)}</div>${hide ? '<button class="btn sm" data-act="r-rev">Reveal answer</button>' : ''}`, it.lib ? `<button class="rlink" data-act="l-read" data-id="${it.lib}" data-i="${it.li}">Read the passage ›</button>` : '<span></span>'); }
       if (k === 'wiki') { const url = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(it.title.replace(/ /g, '_'));
         return this.wrap('wiki', n, this.top(it.k === 'news' ? 'geo' : 'history', it.img, it.title).replace('class="rkind">' + (it.k === 'news' ? 'Geopolitics' : 'History'), 'class="rkind">' + (it.k === 'otd' ? 'On this day · ' + it.y : it.k === 'news' ? 'In the news' : esc(it.tag))),
-          `<h2>${esc(it.title)}</h2><div class="rtxt">${esc(it.x)}</div>`, `<button class="rlink" data-act="x-open" data-t="${esc(it.title)}">Read</button><button class="rlink" data-act="r-bookmark" data-t="${esc(it.title)}">${LS.get('vk_books',[]).includes(it.title)?'Saved':'Save'}</button><a class="rlink" href="${url}" target="_blank" rel="noopener">Wikipedia ↗</a>`); }
+          `<h2>${esc(it.title)}</h2><div class="rtxt">${esc(it.x.length>360?it.x.slice(0,355).replace(/\s+\S*$/,'')+'…':it.x)}</div>`, `<button class="rlink" data-act="x-open" data-t="${esc(it.title)}">Read</button><button class="rlink" data-act="r-bookmark" data-t="${esc(it.title)}">${LS.get('vk_books',[]).includes(it.title)?'Saved':'Save'}</button><a class="rlink" href="${url}" target="_blank" rel="noopener">Wikipedia ↗</a>`); }
       if (k === 'gita') return this.wrap('gita', n, this.top('gita', 'gita/img/s' + (1 + (it.c * 7 + it.v) % 12) + '.jpg'), `<div class="eyebrow">Bhagavad Gita · ${it.c}.${it.v}</div><h2 class="quote">${esc(it.t)}</h2>`, `<button class="rlink" data-act="g-open" data-c="${it.c}" data-v="${it.v}" data-one="1">Open with meaning ›</button>`);
       if (k === 'fr') return this.wrap('fr', n, this.top('french'), `<div class="eyebrow">Français · say it aloud</div><h2>${esc(it.fr)}</h2><div class="rtxt rhide">${esc(it.en)}</div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="l-say" data-t="${esc(it.fr)}">🔊 Listen</button></div>`, '<span class="rsrc">Tatoeba · CC BY</span>');
       if (k === 'frb') return this.wrap('fr', n, this.top('french'), `<div class="eyebrow">Français</div><h2>${esc(it[0])}</h2><div class="rtxt rhide">${esc(it[1])}<br><span class="muted">${esc(it[2] || '')}</span></div><div class="row"><button class="btn sm" data-act="r-rev">Reveal meaning</button><button class="btn sm ghost" data-act="l-say" data-t="${esc(it[0])}">🔊 Listen</button></div>`, '<span></span>');
@@ -289,7 +289,7 @@
       // Only replace unseen placeholders below the reader, never the active card.
       for (const el of box.querySelectorAll('.k-card')) {
         const n = +el.dataset.n;
-        if (n <= Math.max(this.n0, this.seen) || !EXT.live.cache.wq.length) continue;
+        if (![0,2,5,7].includes(n%8) || n <= Math.max(this.n0, this.seen) || !EXT.live.cache.wq.length) continue;
         const it = EXT.liveTake('wiki');
         if (!it) break;
         const tmp = document.createElement('template');
@@ -334,13 +334,13 @@
       if (act === 'r-choices' && EXT.live) {
         const live=EXT.live, saved=LS.get('vk_books',[]);
         ov(`<div class="quizbox"><div class="row-between"><h2>My feed</h2><button class="btn sm ghost" id="choicesClose">Close</button></div>
-          <p>Pick favourites for new articles. Leave all unchecked for a mix.</p>
+          <p>Choose topics for live articles. Leave unchecked for a mix.</p>
           ${live.topics.map(t=>`<label class="item"><input type="checkbox" name="favTopic" value="${t.id}" ${live.cache.interests?.includes(t.id)?'checked':''}>${esc(t.label)}</label>`).join('')}
-          <button class="btn mt" id="choicesApply">Apply to upcoming articles</button>
+          <label><input type="checkbox" id="mathChoice" ${LS.get("vk_math",true)?"checked":""}> One maths question every eight cards</label><button class="btn mt" id="choicesApply">Refresh my feed</button>
           <h3>Saved on this device</h3>
           ${saved.map(t=>`<button class="item" data-act="x-open" data-t="${esc(t)}">${esc(t)} ↗</button>`).join('')||'<p>Tap Save on a Wikipedia card to keep its link.</p>'}</div>`);
         $('#choicesClose').onclick=ovClose;
-        $('#choicesApply').onclick=()=>{live.choose($$('input[name="favTopic"]:checked').map(e=>e.value));ovClose();toast('Preferences saved');};
+        $('#choicesApply').onclick=()=>{LS.set('vk_math',$('#mathChoice').checked);live.choose($$('input[name="favTopic"]:checked').map(e=>e.value));ovClose();go('feed');toast('Preferences saved');};
         return;
       }
       if (act === 'r-mix') { this.relax = !this.relax; LS.set('vikram_break', this.relax); return go('feed'); }
@@ -891,6 +891,18 @@
       timerMinutes:focusMins(d), studyMinutes:focusMins(d,'study')
     }));
   }
+  function weeklyNote(days,last) {
+    const total=rows=>rows.reduce((n,x)=>n+x.studyMinutes,0)
+    const minutes=total(days),prior=last.slice(0,days.length)
+    if(!days.length)return 'This week has not started.'
+    if(!minutes)return 'No study time was recorded. If you studied without the timer, the log is incomplete. Try timing just the first session tomorrow.'
+    const peak=days.reduce((a,b)=>a.studyMinutes>b.studyMinutes?a:b)
+    const gaps=days.filter(d=>d.todayOpened&&!d.studyMinutes).length
+    const change=minutes-total(prior)
+    const comparison=total(prior)?' Compared with the same days last week, that is '+(change===0?'unchanged':Math.abs(change)+' minutes '+(change>0?'more':'less'))+'.':''
+    return 'You logged '+minutes+' study minutes. Your longest day was '+fmtD(peak.day)+' ('+peak.studyMinutes+' minutes).'+comparison+
+      (gaps?' You opened Today without logging study on '+gaps+' day(s). Try a 10-minute block right after opening it.':' Try repeating the routine from your longest day once next week.')
+  }
   function viewReview() {
     const ds = nowIST().date, wk = RWEEK || weekKey(ds), W = weekStats(wk), P = weekStats(addDays(wk, -7)), rv = S.reviews[wk] || {}, cfg = S.settings.partner || {};
     const activity = reviewActivity(wk);
@@ -902,7 +914,8 @@
       return `<rect x="${X}" y="${140 - h}" width="18" height="${h}" rx="3" class="bs"><title>${fmtD(x)} score ${sc == null ? '–' : sc}</title></rect><rect x="${X + 20}" y="${140 - fh}" width="10" height="${fh}" rx="3" class="bf"><title>${W.fm[i]} focus min</title></rect><text x="${X + 15}" y="158" text-anchor="middle">${'MTWTFSS'[i]}</text>`; }).join('')}
       <line x1="8" x2="344" y1="${140 - Math.min(120, tgt / maxF * 120)}" y2="${140 - Math.min(120, tgt / maxF * 120)}" class="tl"/><text x="344" y="${136 - Math.min(120, tgt / maxF * 120)}" text-anchor="end" class="tt">focus target ${tgt}m</text></svg>`;
     const worst = [...W.habits].filter(x => x.pct != null).sort((a, b) => a.pct - b.pct).slice(0, 2);
-    return `<section class="hero small"><div class="eyebrow">Weekly review · ${fmtD(wk)} – ${fmtD(addDays(wk, 6))}</div><h1>Did I come back to study?</h1><div class="meta"><button class="pill" data-act="r-wk" data-d="-7">← prev</button><button class="pill" data-act="r-wk" data-d="7">next →</button></div></section>
+    return `<section class="hero small"><div class="eyebrow">Weekly review · ${fmtD(wk)} – ${fmtD(addDays(wk, 6))}</div><h1>What worked this week?</h1><div class="meta"><button class="pill" data-act="r-wk" data-d="-7">← prev</button><button class="pill" data-act="r-wk" data-d="7">next →</button></div></section>
+      <div class="card"><h3>What I noticed</h3><p>${weeklyNote(activity,reviewActivity(addDays(wk,-7)))}</p></div>
       <div class="card"><h3>Visits and study time</h3>
       <p>Today opened on <b>${visitCount}</b> days. A study timer recorded time on <b>${studyCount}</b> days.</p>
       <p class="small">Based on saved history through today. Missing data can mean an untracked day. Opening Today does not prove you studied.</p>
@@ -915,7 +928,7 @@
         <div class="kpi"><b>${W.acc == null ? '–' : W.acc + '%'}</b><span>accuracy · ${W.q} Qs</span>${delta(W.acc, P.acc, '%')}</div>
       </div>
       <div class="card"><h3>Day by day</h3>${chart}<p class="small muted"><span class="lg bs"></span> score <span class="lg bf"></span> focus minutes</p></div>
-      <div class="card"><h3>Also this week</h3><p class="small">${W.reads} readings · ${W.fr} French units · ${W.wd} word sets · ${W.puz} chess puzzles · ${W.sent} outreach emails · ${W.urges} urges beaten</p>
+      <div class="card"><h3>Also this week</h3><p class="small">${W.reads} readings · ${W.fr} French units · ${W.wd} word sets · ${W.puz} chess puzzles · ${W.urges} urges beaten</p>
         ${worst.length ? `<p class="small"><b>Weakest habits:</b> ${worst.map(x => `${esc(x.h.t)} (${x.k}/${x.n})`).join(', ')}. Make one of them next week's focus.</p>` : ''}</div>
       <div class="card ${W.owe ? 'owe' : ''}"><h3>Stake</h3>${W.st.amt ? `<p class="small">Rule: more than ${W.st.allow} day(s) below ${W.st.thr} → ₹${W.st.amt} to ${esc(W.st.to || 'your partner')}. This week: ${W.misses} day(s) below.</p>${W.owe ? `<p><b>You owe ₹${W.owe} to ${esc(W.st.to || 'your partner')}.</b></p><label class="switch"><input type="checkbox" data-act="r-paid" ${S.stakes[wk] && S.stakes[wk].paid ? 'checked' : ''}> Paid</label>` : '<p class="small">Nothing owed. ✓</p>'}` : '<p class="small muted">No stake set. Add one in More → Accountability: a real cost makes the plan real.</p>'}</div>
       <div class="card"><h3>Reflect (5 minutes)</h3>

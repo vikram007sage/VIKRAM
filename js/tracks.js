@@ -551,7 +551,6 @@ var VK_TRACKS = (function () {
         <div class="row" style="margin:0">${q.overdueCount ? `<button class="btn sm tr-rebal" data-act="tr-rebalance-all">⇄ Rebalance week</button>` : `<button class="btn sm ghost" data-act="tr-rebalance-all" title="Spread unfinished items evenly">⇄ Rebalance</button>`}<button class="btn sm ghost" data-act="go-tab" data-k="tracks">Tracks ›</button></div></div>
         ${q.queue.length ? `<div class="list mt">${q.queue.map(it => `<label class="item "><input type="checkbox" data-tritem="${esc(it.trackId + ':' + it.itemId)}"><span><span><span class="tag">${esc(it.shortTrack)}</span> <b>${esc(it.title)}</b></span><small>${it.estMins} min · ${it.overdue ? 'ready when you are' : (it.due === ds ? 'for today\'s study block' : 'next up · due ' + K.fmtD(it.due))}</small></span></label>`).join('')}</div>` : `<p class="small muted mt">All active track items are done! Add a new syllabus or Stanford course in Tracks.</p>`}
         <div class="row xs"><input id="trQuickRem" placeholder="Quick reminder, e.g. Friday 5 PM email Rohan"><button class="btn sm ghost" data-act="tr-quickrem">+ Remind</button></div>
-        ${pendingOut ? `<div class="mt"><button class="btn sm" data-act="go" data-to="outreach">${pendingOut} internship outreach draft${pendingOut === 1 ? '' : 's'} waiting approval →</button></div>` : ''}
       </div>`;
       return html;
     };

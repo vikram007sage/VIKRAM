@@ -25,7 +25,23 @@
   };
   // ---------- Wikipedia ----------
   const pageOf = p => ({ title: p.title, x: (p.extract || '').trim(), img: p.thumbnail && p.thumbnail.source, d: p.description || '' });
-  function topicBatch(key, cb) { const t = TOPICS[key]; J(WIKI + 'action=query&generator=search&gsrsearch=' + encodeURIComponent('incategory:' + t[1]) + '&gsrsort=random&gsrlimit=8&gsrnamespace=0&prop=extracts%7Cpageimages%7Cdescription&exintro=1&explaintext=1&exlimit=8&piprop=thumbnail&pithumbsize=900').then(d => { const ps = d && d.query ? Object.values(d.query.pages).map(pageOf).filter(p => p.x.length > 200 && !/^List of|\(disambiguation\)/.test(p.title)) : []; cb(ps.map(p => Object.assign(p, { tag: t[0] }))); }); }
+  let generation=0;
+  if(C.mixVersion!==2){ C.wq=[]; C.mixVersion=2 }
+  function topicBatch(key, cb) {
+    const [tag,categories]=TOPICS[key]
+    const category=shuf(categories.split('|'))[0]
+    C.offsets=C.offsets||{}
+    const offset=C.offsets[category]
+    J(WIKI+'action=query&generator=categorymembers&gcmtitle='+encodeURIComponent('Category:'+category)+(offset?'&gcmcontinue='+encodeURIComponent(offset):'')+
+      '&gcmtype=page&gcmnamespace=0&gcmlimit=10&prop=extracts%7Cpageimages&exintro=1&explaintext=1&exlimit=10&piprop=thumbnail&pithumbsize=900')
+      .then(d=>{
+        C.offsets[category]=d?.continue?.gcmcontinue
+        const pages=Object.values(d?.query?.pages||{}).map(pageOf)
+        .filter(p=>p.x.length>160 && !/^List of|\(disambiguation\)/.test(p.title))
+        .filter(p=>!/ (film|documentary|television series|novel|album)\b/i.test(p.x.slice(0,190)))
+        cb(shuf(pages).sort((a,b)=>Number(!!b.img)-Number(!!a.img)).map(p=>({...p,tag})))
+      })
+  }
   function onThisDay(cb) { const n = K.nowIST().date; if (C.otd && C.otd.ds === n) return cb(C.otd.items); J('https://en.wikipedia.org/api/rest_v1/feed/onthisday/selected/' + n.slice(5, 7) + '/' + n.slice(8, 10)).then(d => { if (!d || !d.selected) return cb((C.otd && C.otd.items) || []); C.otd = { ds: n, items: d.selected.slice(0, 14).map(e => { const p = (e.pages || []).find(q => q.thumbnail) || (e.pages || [])[0] || {}; return { y: e.year, t: e.text, title: p.title ? p.title.replace(/_/g, ' ') : '', img: p.thumbnail && p.thumbnail.source }; }) }; keep(); cb(C.otd.items); }); }
   function news(cb) { const n = K.nowIST().date; if (C.news && C.news.ds === n) return cb(C.news.items); J('https://en.wikipedia.org/api/rest_v1/feed/featured/' + n.replace(/-/g, '/')).then(d => { if (!d || !d.news) return cb((C.news && C.news.items) || []); C.news = { ds: n, items: d.news.slice(0, 8).map(x => { const p = (x.links || []).find(q => q.thumbnail) || (x.links || [])[0] || {}; return { t: String(x.story || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(), title: (p.title || '').replace(/_/g, ' '), img: p.thumbnail && p.thumbnail.source }; }).filter(x => x.t && x.title) }; keep(); cb(C.news.items); }); }
   let busy = {};
@@ -43,26 +59,22 @@
         keep();
         window.dispatchEvent(new Event('vikram:fresh'));
       };
-      const finish = ps => {
-        publish(ps.map(p => ({ k:'wiki', title:p.title, x:p.x.slice(0,900), img:p.img, tag:p.tag })));
-        busy.w = false;
-        busy.retry = Date.now() + (ps.length ? 3000 : 15000);
-      };
-      const topics = Object.keys(TOPICS).filter(k => C.interests?.includes(k));
-      const pool = topics.length ? topics : Object.keys(TOPICS);
-      const topic = shuf(pool.filter(k => pool.length === 1 || k !== C.lastTopic))[0];
-      C.lastTopic = topic;
-      topicBatch(topic, ps => {
-        if (ps.some(p => !C.seen['w:' + p.title])) return finish(ps);
-        J(WIKI + 'action=query&generator=random&grnnamespace=0&grnlimit=10&prop=extracts%7Cpageimages&exintro=1&explaintext=1&exlimit=10&piprop=thumbnail&pithumbsize=900')
-          .then(d => finish(Object.values(d?.query?.pages || {}).map(pageOf)
-            .filter(p => p.x.length > 200 && !p.title.includes('(disambiguation)'))
-            .map(p => ({...p, tag:'Discover'}))));
-      });
-      if (busy.daily !== K.nowIST().date) {
+      const epoch=generation
+      const chosen=Object.keys(TOPICS).filter(k=>C.interests?.includes(k))
+      const pool=chosen.length?chosen:['india','world','sci','biz','geo','phil']
+      const keys=shuf(pool.filter(k=>pool.length===1||k!==C.lastTopic)).slice(0,3)
+      C.lastTopic=keys[0]
+      let remaining=keys.length
+      for(const key of keys) topicBatch(key,pages=>{
+        if(epoch!==generation)return
+        const fresh=pages.filter(p=>!C.seen['w:'+p.title]).slice(0,3)
+        publish(fresh.map(p=>({...p,k:'wiki',x:p.x.slice(0,750)})))
+        if(--remaining===0){busy.w=false;busy.retry=Date.now()+(C.wq.length?2500:12000)}
+      })
+      if (!chosen.length && busy.daily !== K.nowIST().date) {
         busy.daily = K.nowIST().date;
-        onThisDay(xs => publish(xs.slice(0,3).map(e => ({ k:'otd', y:e.y, x:e.t, title:e.title, img:e.img }))));
-        news(xs => publish(xs.slice(0,2).map(e => ({ k:'news', x:e.t, title:e.title, img:e.img }))));
+        onThisDay(xs => publish(xs.slice(0,1).map(e => ({ k:'otd', y:e.y, x:e.t, title:e.title, img:e.img }))));
+        news(xs => publish(xs.slice(0,1).map(e => ({ k:'news', x:e.t, title:e.title, img:e.img }))));
       }
     }
     if (C.fq.length < 4 && !busy.f) { busy.f = 1; J('https://api.tatoeba.org/unstable/sentences?lang=fra&trans%3Alang=eng&sort=random&limit=30').then(d => { ((d && d.data) || []).forEach(s => { const tr = (s.translations || []).flat().filter(t => t && t.lang === 'eng'); const en = (tr.find(t => t.is_direct) || tr[0] || {}).text; if (en && s.text.length < 80 && !C.seen['f:' + s.id]) C.fq.push({ id: s.id, fr: s.text, en, by: s.owner || '' }); }); busy.f = 0; keep(); }); }
@@ -78,7 +90,18 @@
     if (it.k === 'en') { const has = L().words[it.w] && L().words[it.w].v; return { h: 'A new word.', html: `<div class="feedcard k-words lv"><div class="eyebrow">New word · ${esc(it.p)}</div><h2>${esc(it.w)} <button class="btn sm ghost" data-act="w-say" data-t="${esc(it.w)}">🔊</button></h2><div class="ans hide" id="ans">${esc(it.d)}<br><span class="muted">related to “${esc(it.from)}”</span></div><div class="row"><button class="btn sm" data-act="reveal">Reveal meaning</button><button class="btn sm ghost" data-act="lv-addw" data-w="${esc(it.w)}" data-p="${esc(it.p)}" data-d="${esc(it.d)}">${has ? '✓ In my words' : '＋ Add to my words'}</button><a class="lnk" href="https://en.wiktionary.org/wiki/${encodeURIComponent(it.w)}" target="_blank" rel="noopener">dictionary ↗</a></div></div>` }; }
     if (it.k === 'gita') return { h: 'From the Gita.', html: `<div class="feedcard k-gita lv"><div class="eyebrow">Bhagavad Gita · ${it.c}.${it.v}</div><h2 class="quote">${esc(it.t)}</h2><button class="btn sm" data-act="g-open" data-c="${it.c}" data-v="${it.v}" data-one="1">Open with meaning</button></div>` };
   };
-  const take = k => { const q = { wiki: C.wq, fr: C.fq, en: C.eq, gita: C.gq }[k], it = q.shift(); if (!it) return null; if (k === 'fr') { it.k = 'fr'; C.seen['f:' + it.id] = 1; } else if (k === 'en') { it.k = 'en'; C.seen['e:' + it.w] = 1; } else if (k === 'gita') it.k = 'gita'; else if (it.k === 'news') C.seen['n:' + it.x.slice(0, 40)] = 1; else C.seen[(it.k === 'otd' ? 'o:' + it.y : 'w:') + it.title] = 1; keep(); return it; };
+  function pickArticle(q){
+    if(!q.length)return
+    const alt=q.findIndex(x=>x.k==='wiki' && x.tag!==C.lastTag)
+    const first=q.findIndex(x=>x.k==='wiki')
+    const daily=q.findIndex(x=>x.k!=='wiki')
+    const index=(daily>=0 && (C.sinceDaily||0)>=4)?daily:alt>=0?alt:first>=0?first:0
+    const it=q.splice(index,1)[0]
+    C.lastTag=it.tag
+    C.sinceDaily=it.k==='wiki'?(C.sinceDaily||0)+1:0
+    return it
+  }
+  const take = k => { const q = { wiki: C.wq, fr: C.fq, en: C.eq, gita: C.gq }[k], it = k==='wiki' ? pickArticle(q) : q.shift(); if (!it) return null; if (k === 'fr') { it.k = 'fr'; C.seen['f:' + it.id] = 1; } else if (k === 'en') { it.k = 'en'; C.seen['e:' + it.w] = 1; } else if (k === 'gita') it.k = 'gita'; else if (it.k === 'news') C.seen['n:' + it.x.slice(0, 40)] = 1; else C.seen[(it.k === 'otd' ? 'o:' + it.y : 'w:') + it.title] = 1; keep(); return it; };
   X.liveTake = function (kind) { if (!K) return null; const it = take(kind); setTimeout(refill, 50); if (it) bump('feed'); return it; };
   X.feedCard = function (n) {
     if (!K) return null; const kind = [null, 'wiki', null, 'gita', 'fr', 'en', 'wiki', null][n % 8];
@@ -137,7 +160,10 @@
     choose(ids) {
       C.interests = Object.keys(TOPICS).filter(id => ids.includes(id));
       const names = C.interests.map(id => TOPICS[id][0]);
-      C.wq.sort((a,b) => Number(names.includes(b.tag))-Number(names.includes(a.tag)));
+      generation++
+      busy.w=false
+      C.wq=C.wq.filter(item=>names.includes(item.tag))
+
       keep();
       busy.retry = 0;
       refill();

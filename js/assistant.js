@@ -45,7 +45,7 @@ const VikramAssistant = (() => {
         ...queue.map(x=>'• '+x.title+' ('+x.estMins+' min)'),
         ...due.slice(0,8).map(x=>'Reminder '+x.dueTime+' · '+x.text),
         pending?pending+' outreach drafts to review':'',
-        'Reply “move study to 20:00” or “remind me at 18:00 to review outreach”.'].filter(Boolean).join('\n').slice(0,3500))
+        'Reply “move study to 20:00” or “remind me at 18:00 to read a chapter”.'].filter(Boolean).join('\n').slice(0,3500))
     }
     if(/^remind(?: me)?\b/i.test(cmd) && /\b(?:(?:2[4-9]|[3-9]\d):\d\d|\d\d?:[6-9]\d)\b/.test(cmd))return result('Use a valid time, such as 18:30.')
     if(/^remind(?: me)?\b/i.test(cmd) && /\b(?:\d{1,2}:\d\d|\d{1,2}\s*(?:am|pm))\b/i.test(cmd)){

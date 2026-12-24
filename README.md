@@ -4,9 +4,9 @@
 
 ## My plan changed. What do I do now?
 
-I built Vikram to plan study blocks around changing goals, keep track of reminders and review job openings. Open Today and choose **Change my plan**. Type **plan**. Try **remind me at 18:00 to review outreach**. You can also open Outreach and check a public employer board without pasting a job post.
+I built Vikram to plan study blocks around changing goals, keep track of reminders and review my week. Open Today and choose **Change my plan**. Type **plan**. Try **remind me at 18:00 to read a chapter**. Open Weekly review to compare your study time with the same days last week.
 
-[Connect optional AI providers, Telegram and job alerts](ASSISTANT.md). The background worker requires private sync and credentials. The planner works without them.
+[Connect optional AI providers and Telegram](ASSISTANT.md). The background worker requires private sync and credentials. The planner works without them.
 
 ## Did I come back to study?
 
@@ -25,7 +25,7 @@ Run `node --test evals/break.test.cjs` for six checks covering preferences, repe
 Aryan's personal assistant for placements and life: an offline-first PWA for phone + laptop.
 
 - **Today:** time-blocked day (5:00 → 21:00), checklist, score, streaks, comeback mode
-- **Prep:** dated roadmap to Day 1 (1 Dec 2027), notes library, practice engine, flashcards, outreach CRM
+- **Prep:** dated roadmap to Day 1 (1 Dec 2027), notes library, practice engine, flashcards
 - **Feed:** history Stories instead of reels (8 series: Alexander, Mughals, India's freedom struggle, Greek myths, Europe, Germany 1918–39, WWII, Cold War), plus one-minute cards (aptitude, quotes, French, chess puzzles)
 - **Gita:** the whole Bhagavad Gita as swipe cards, verse of the day, verses by mood, chapter quizzes (text data: github.com/gita/gita)
 - **Live layer:** js/live.js pulls endless cards from Wikipedia, Tatoeba and Datamuse; everything falls back to bundled content offline
