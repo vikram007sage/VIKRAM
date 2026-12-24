@@ -80,7 +80,7 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
 
 (async () => {
   const now = NOW ? new Date(NOW) : new Date(), n = ist(now);
-  const { json: S } = await getFile('state.json'); if (!S) { console.log('no state yet'); return; }
+  const { json: S, sha: stateSha } = await getFile('state.json'); if (!S) { console.log('no state yet'); return; }
   if (C.setPlan) C.setPlan(S.settings && S.settings.seasonPlan);
   const { json: log0, sha: logSha } = await getFile('push-log.json'); const log = log0 || {};
   const lastRun = log.lastRun ? new Date(log.lastRun) : new Date(now.getTime() - 16 * 60000);
@@ -88,6 +88,15 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
   const f = ist(from);
   const due = []; const days = f.date === n.date ? [n.date] : [f.date, n.date];
   days.forEach(ds => nudgesFor(S, ds).forEach(x => { const m = toMin(x.at); const lo = ds === f.date ? f.mins : -1, hi = ds === n.date ? n.mins : 1440; if (m > lo && m <= hi && (!x.cond || x.cond())) due.push(x.widget ? Object.assign(widgetPayload(S, x, ds), { at: x.at }) : x); }));
+  // user-created IST reminders (S.reminders)
+  let remChanged = false;
+  Object.values(S.reminders || {}).forEach(r => {
+    if (!r || r.del || r.done || r.pushed) return;
+    if (r.dueDate < n.date || (r.dueDate === n.date && toMin(r.dueTime || '09:00') <= n.mins)) {
+      due.push({ at: r.dueTime || '', title: 'VIKRAM · Reminder', body: r.text, tag: 'rem-' + r.id, url: './#tracks' });
+      r.pushed = now.getTime(); r.ts = now.getTime(); remChanged = true;
+    }
+  });
   // left a focus session and never came back: escalate every run (~15 min)
   const fa = S.focusAway; if (fa && fa.since && now.getTime() - fa.since > 10 * 60000 && now.getTime() - fa.since < 4 * 3600000) {
     const lvl = Math.min(3, Math.max((S.nag && S.nag.lvl) || 0, fa.lvl || 0) + Math.floor((now.getTime() - fa.since) / (15 * 60000)));
@@ -114,6 +123,7 @@ function gitaVerse(ds, when) { try { const dn = Math.floor(Date.parse(ds + 'T00:
     }
   } catch (e) { console.log('mail error', e.message); }
   if (DRY_RUN) { due.forEach(d => console.log('  would send', d.at, d.title)); return; }
+  if (remChanged) await putFile('state.json', S, stateSha, 'nudger reminder flags');
   if (!due.length && !mailed) return; // no write, keeps the data repo quiet
   if (!due.length) { log.lastRun = now.toISOString(); await putFile('push-log.json', log, logSha, 'nudger mail'); return; }
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC, VAPID_PRIVATE);

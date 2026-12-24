@@ -13,7 +13,7 @@ var VK_COMPANIES = (function () {
   const L = (lane, rows) => rows.map(([n, roles, fit, kgp]) => ({ n, lane, roles, fit: fit || '', kgp: !!kgp }));
   const LIST = [].concat(
     L('an', [
-      ['Capital One', 'Business / data analyst', 'DI test + credit-card cases; your case wins help', 1], ['American Express', 'Analyst, decision science', 'Aptitude + SQL; card-economics cases'],
+      ['Capital One', 'Business / data analyst', 'DI test + credit-card cases', 1], ['American Express', 'Analyst, decision science', 'Aptitude + SQL; card-economics cases'],
       ['Mastercard', 'Analyst, data & services', 'Payments analytics'], ['Visa', 'Analyst roles', 'Payments analytics'],
       ['EXL', 'Decision analytics', 'Large analytics recruiter'], ['ZS Associates', 'Decision analytics associate', 'Pharma + commercial analytics; biotech background is a plus'],
       ['Mu Sigma', 'Decision scientist', 'Volume analytics hirer'], ['Fractal Analytics', 'Analyst / consultant', 'AI + analytics consulting'],
@@ -44,11 +44,11 @@ var VK_COMPANIES = (function () {
       ['Dalberg', 'Analyst', 'Development / impact: KiFayti story fits'], ['Sattva Consulting', 'Analyst', 'Impact consulting']
     ]),
     L('pm', [
-      ['Flipkart', 'APM / product analyst', 'Deck round + RCA; your Open IIT q-commerce case is relevant'], ['Swiggy', 'APM / product analyst', 'Q-commerce, food'],
+      ['Flipkart', 'APM / product analyst', 'Deck round + RCA + metrics'], ['Swiggy', 'APM / product analyst', 'Q-commerce, food'],
       ['Zomato (Eternal)', 'APM / product analyst', 'Food + Blinkit'], ['Zepto', 'APM / product analyst', 'Quick commerce'],
       ['Meesho', 'APM', 'Social commerce'], ['CRED', 'APM', 'Fintech, design-heavy'], ['Razorpay', 'APM', 'Payments'],
       ['PhonePe', 'APM', 'Payments'], ['Groww', 'APM', 'Investing app: your finance + product mix'], ['Paytm', 'APM', 'Fintech'],
-      ['Navi', 'APM', 'Fintech'], ['CheQ', 'Product', 'You interned here: warm path'], ['Juspay', 'Product', 'Payments infra'],
+      ['Navi', 'APM', 'Fintech'], ['Juspay', 'Product', 'Payments infra'],
       ['Uber', 'APM / analyst', 'Mobility'], ['Ola', 'Product', 'Mobility'], ['Rapido', 'Product', 'Mobility'],
       ['Microsoft', 'Product manager (new grad)', 'Campus'], ['Google', 'APM', 'Very selective'], ['Atlassian', 'APM', 'Programme-based'],
       ['Sprinklr', 'Product analyst / APM', 'Has hired PMs from KGP'], ['Dream11', 'Product', 'Gaming'], ['ShareChat', 'Product', 'Social'],

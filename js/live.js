@@ -30,8 +30,41 @@
   function news(cb) { const n = K.nowIST().date; if (C.news && C.news.ds === n) return cb(C.news.items); J('https://en.wikipedia.org/api/rest_v1/feed/featured/' + n.replace(/-/g, '/')).then(d => { if (!d || !d.news) return cb((C.news && C.news.items) || []); C.news = { ds: n, items: d.news.slice(0, 8).map(x => { const p = (x.links || []).find(q => q.thumbnail) || (x.links || [])[0] || {}; return { t: String(x.story || '').replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim(), title: (p.title || '').replace(/_/g, ' '), img: p.thumbnail && p.thumbnail.source }; }).filter(x => x.t && x.title) }; keep(); cb(C.news.items); }); }
   let busy = {};
   function refill() {
-    if (!navigator.onLine) return;
-    if (C.wq.length < 4 && !busy.w) { busy.w = 1; const key = shuf(Object.keys(TOPICS))[0]; topicBatch(key, ps => { ps.filter(p => !C.seen['w:' + p.title]).forEach(p => C.wq.push({ k: 'wiki', title: p.title, x: p.x.slice(0, 900), img: p.img, tag: p.tag })); onThisDay(items => { items.filter(e => e.title && !C.seen['o:' + e.y + e.title]).slice(0, 3).forEach(e => C.wq.push({ k: 'otd', y: e.y, x: e.t, title: e.title, img: e.img })); news(ns => { ns.filter(e => !C.seen['n:' + e.t.slice(0, 40)]).slice(0, 2).forEach(e => C.wq.push({ k: 'news', x: e.t, title: e.title, img: e.img })); C.wq = shuf(C.wq); busy.w = 0; keep(); }); }); }); }
+    if (!K || !navigator.onLine) return;
+    if (C.wq.length < 6 && !busy.w && Date.now() >= (busy.retry || 0)) {
+      busy.w = true;
+      const publish = items => {
+        for (const it of items) {
+          if (!it.title || C.wq.some(p => p.title === it.title)) continue;
+          const id = it.k === 'news' ? 'n:' + it.x.slice(0, 40) :
+            (it.k === 'otd' ? 'o:' + it.y : 'w:') + it.title;
+          if (!C.seen[id]) C.wq.push(it);
+        }
+        keep();
+        window.dispatchEvent(new Event('vikram:fresh'));
+      };
+      const finish = ps => {
+        publish(ps.map(p => ({ k:'wiki', title:p.title, x:p.x.slice(0,900), img:p.img, tag:p.tag })));
+        busy.w = false;
+        busy.retry = Date.now() + (ps.length ? 3000 : 15000);
+      };
+      const topics = Object.keys(TOPICS).filter(k => C.interests?.includes(k));
+      const pool = topics.length ? topics : Object.keys(TOPICS);
+      const topic = shuf(pool.filter(k => pool.length === 1 || k !== C.lastTopic))[0];
+      C.lastTopic = topic;
+      topicBatch(topic, ps => {
+        if (ps.some(p => !C.seen['w:' + p.title])) return finish(ps);
+        J(WIKI + 'action=query&generator=random&grnnamespace=0&grnlimit=10&prop=extracts%7Cpageimages&exintro=1&explaintext=1&exlimit=10&piprop=thumbnail&pithumbsize=900')
+          .then(d => finish(Object.values(d?.query?.pages || {}).map(pageOf)
+            .filter(p => p.x.length > 200 && !p.title.includes('(disambiguation)'))
+            .map(p => ({...p, tag:'Discover'}))));
+      });
+      if (busy.daily !== K.nowIST().date) {
+        busy.daily = K.nowIST().date;
+        onThisDay(xs => publish(xs.slice(0,3).map(e => ({ k:'otd', y:e.y, x:e.t, title:e.title, img:e.img }))));
+        news(xs => publish(xs.slice(0,2).map(e => ({ k:'news', x:e.t, title:e.title, img:e.img }))));
+      }
+    }
     if (C.fq.length < 4 && !busy.f) { busy.f = 1; J('https://api.tatoeba.org/unstable/sentences?lang=fra&trans%3Alang=eng&sort=random&limit=30').then(d => { ((d && d.data) || []).forEach(s => { const tr = (s.translations || []).flat().filter(t => t && t.lang === 'eng'); const en = (tr.find(t => t.is_direct) || tr[0] || {}).text; if (en && s.text.length < 80 && !C.seen['f:' + s.id]) C.fq.push({ id: s.id, fr: s.text, en, by: s.owner || '' }); }); busy.f = 0; keep(); }); }
     if (C.eq.length < 4 && !busy.e) { busy.e = 1; const base = typeof VK_WORDS !== 'undefined' ? VK_WORDS.SETS.flatMap(s => s.w.map(w => w[0])) : ['resilient', 'candid']; const mine = Object.keys(L().words); const seed = shuf(base.concat(mine))[0];
       J('https://api.datamuse.com/words?ml=' + encodeURIComponent(seed) + '&md=dpf&max=60').then(d => { const known = new Set(base.map(w => w.toLowerCase())); shuf(d || []).forEach(w => { const f = +((w.tags || []).find(t => t.startsWith('f:')) || 'f:0').slice(2), def = (w.defs || [])[0]; if (!def || !/^[a-z]{5,}$/.test(w.word) || f > 9 || f < 0.15 || known.has(w.word) || C.seen['e:' + w.word] || C.eq.length > 14) return; const m = def.split('\t'); C.eq.push({ w: w.word, p: ({ n: 'noun', v: 'verb', adj: 'adjective', adv: 'adverb' })[m[0]] || m[0], d: (m[1] || '').replace(/^\([^)]*\)\s*/, '').trim(), from: seed }); }); busy.e = 0; keep(); }); }
@@ -98,6 +131,17 @@
     'd-open'(a) { D.open(a.dataset.k === 'fr' ? 'fr' : 'en'); }, 'd-next'() { D.next(); }, 'd-rev'() { const x = document.getElementById('dAns'); x && x.classList.remove('hide'); },
     'lv-addw'(a) { const w = a.dataset.w; L().words[w] = { v: true, p: a.dataset.p, d: a.dataset.d, x: '', ts: K.ts() }; K.save(); a.textContent = '✓ In my words'; K.toast('Added "' + w + '" to your word quizzes'); }
   });
-  X.live = { refill, cache: C };
-  X.boot.push(kit => { K = kit; setTimeout(() => { refill(); onThisDay(() => { }); news(() => { }); }, 1200); window.addEventListener('online', refill); });
+  X.live = {
+    refill, cache:C,
+    topics:Object.entries(TOPICS).map(([id,[label]])=>({id,label})),
+    choose(ids) {
+      C.interests = Object.keys(TOPICS).filter(id => ids.includes(id));
+      const names = C.interests.map(id => TOPICS[id][0]);
+      C.wq.sort((a,b) => Number(names.includes(b.tag))-Number(names.includes(a.tag)));
+      keep();
+      busy.retry = 0;
+      refill();
+    }
+  };
+  X.boot.push(kit => { K = kit; setTimeout(refill, 1200); window.addEventListener('online', refill); });
 })();

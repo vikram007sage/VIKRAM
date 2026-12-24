@@ -1,5 +1,17 @@
 # VIKRAM
 
+[Open the planner](https://vikram007sage.github.io/VIKRAM/) · [Build diary](https://vikram-aryanrajak.vercel.app/)
+
+## Returning after a gap
+
+I stopped using my own study planner after a few days. The same reading cards kept coming back. In 3.0.1 I changed how the app picks material for breaks and how it responds when feeds are slow.
+
+Try a study timer, switch to a break and save a link. Change your preferred topics and revisit the feed. The local fallback also works without a network connection once the app is cached.
+
+Run `node --test evals/break.test.cjs` for six checks covering preferences, repeat reads, latency, offline use, outages and quiz exclusion. Whether this changes return frequency still needs a usage study.
+
+## Features
+
 Aryan's personal assistant for placements and life: an offline-first PWA for phone + laptop.
 
 - **Today:** time-blocked day (5:00 → 21:00), checklist, score, streaks, comeback mode
