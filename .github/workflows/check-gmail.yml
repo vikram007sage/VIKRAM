@@ -1,0 +1,29 @@
+name: Vikram personal Gmail check
+on:
+  workflow_dispatch:
+    inputs:
+      send_self:
+        description: Send one test to the signed-in Gmail account
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  gmail:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Authenticate Gmail and optionally send to self
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          TEST_SELF: ${{ inputs.send_self && github.run_attempt == '1' }}
+        run: node push/check-gmail.js
