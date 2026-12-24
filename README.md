@@ -2,6 +2,10 @@
 
 [Open the planner](https://vikram007sage.github.io/VIKRAM/) · [Build diary](https://vikram-aryanrajak.vercel.app/)
 
+## Did I come back to study?
+
+Open [Weekly review](https://vikram007sage.github.io/VIKRAM/#review). Version 3.0.2 separates days when Today opened from days with recorded study time. Download the week to compare visits, sessions and minutes. The CSV omits journal text and task names. Missing history is ambiguous. No public retention improvement is claimed.
+
 ## Returning after a gap
 
 I stopped using my own study planner after a few days. The same reading cards kept coming back. In 3.0.1 I changed how the app picks material for breaks and how it responds when feeds are slow.
