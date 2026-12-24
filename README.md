@@ -1,6 +1,12 @@
 # VIKRAM
 
-[Open the planner](https://vikram007sage.github.io/VIKRAM/) · [Build diary](https://vikram-aryanrajak.vercel.app/)
+[Open the planner](https://vikram007sage.github.io/VIKRAM/) · [Case study](https://vikram-aryanrajak.vercel.app/)
+
+## My plan changed. What do I do now?
+
+I built Vikram to plan study blocks around changing goals, keep track of reminders and review job openings. Open Today and choose **Change my plan**. Type **plan**. Try **remind me at 18:00 to review outreach**. You can also open Outreach and check a public employer board without pasting a job post.
+
+[Connect optional AI providers, Telegram and job alerts](ASSISTANT.md). The background worker requires private sync and credentials. The planner works without them.
 
 ## Did I come back to study?
 

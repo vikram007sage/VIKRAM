@@ -3,6 +3,7 @@
    Secrets come ONLY from environment variables: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, GROQ_API_KEY, DATA_TOKEN, DATA_REPO, SMTP_USER, SMTP_PASS. */
 'use strict';
 
+const Scout=require('./scout.js');
 const fs = require('fs');
 const path = require('path');
 const C = require('../js/content.js');
@@ -82,17 +83,18 @@ async function saveRemoteOrLocal(filename, obj, sha, remote, commitMsg) {
 
 async function tgCall(method, payload) {
   if (!TELEGRAM_BOT_TOKEN) return null;
-  if (IS_DRY && method !== 'getMe' && method !== 'getUpdates') {
+  if (IS_DRY && method === 'getUpdates') return {ok:true,result:[]};
+  if (IS_DRY && method !== 'getMe') {
     console.log(`[dry-run] Telegram ${method}:`, JSON.stringify(payload).slice(0, 220));
     return { ok: true, result: { message_id: 0 } };
   }
   const r = await fetch(`${TG_API}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload || {})
+    signal:AbortSignal.timeout(15000), body: JSON.stringify(payload || {})
   });
   const j = await r.json().catch(() => ({ ok: false }));
-  if (!j.ok) console.error(`Telegram ${method} warning:`, j.description || r.status);
+  if (!j.ok && method!=='answerCallbackQuery') throw Error('Telegram '+method+' failed ('+r.status+')');
   return j;
 }
 
@@ -110,70 +112,22 @@ async function sendEmailViaSmtp(draft) {
   return { sent: true };
 }
 
-async function draftFromPastedPost(postText, S, today) {
-  if (!GROQ_API_KEY) return { ok: false, error: 'GROQ_API_KEY is not set.' };
-  const guard = await CP.checkPromptGuard(GROQ_API_KEY, postText);
-  if (guard.blocked) {
-    return { ok: false, blocked: true, error: `Prompt Guard blocked suspicious instructions in that job post (score ${guard.score || 'flagged'}).` };
-  }
-  const profilePath = path.join(__dirname, '..', 'tools', 'scout', 'profile.json');
-  const profile = fs.existsSync(profilePath) ? JSON.parse(fs.readFileSync(profilePath, 'utf8')) : {};
-  const emailM = postText.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/);
-  const explicitEmail = emailM ? emailM[0].toLowerCase() : '';
-  const sys = [
-    'Extract hiring details from the job post and write a 95-130 word plain-English cold email from Aryan Rajak.',
-    'GROUND ONLY IN THIS VERIFIED PROFILE JSON (zero unverified claims, zero dropped items like CheQ/Open IIT/Flipkart Minutes/Bikaji/tourist/One Health, zero buzzwords):',
-    JSON.stringify(profile),
-    'Return strict JSON: {"company":"...","role":"...","contact_name":"...","subject":"...","body":"..."}'
-  ].join('\n');
-  const r = await fetch(CP.GROQ_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + GROQ_API_KEY },
-    body: JSON.stringify({
-      model: 'openai/gpt-oss-20b',
-      messages: [{ role: 'system', content: sys }, { role: 'user', content: postText.slice(0, 2200) }],
-      temperature: 0.2,
-      max_tokens: 900
-    })
-  });
-  if (!r.ok) return { ok: false, error: 'Groq drafting failed: ' + r.status };
-  const j = await r.json();
-  const raw = ((j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || '').trim();
-  const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return { ok: false, error: 'Could not parse JSON draft from model.' };
-  const d = JSON.parse(m[0]);
-  if (CP.DROPPED_CV_RE.test((d.subject || '') + ' ' + (d.body || ''))) {
-    return { ok: false, error: 'Anti-fabrication check rejected ungrounded CV claim.' };
-  }
-  const id = T.uid('oq');
-  const rec = {
-    id,
-    company: d.company || 'Target Company',
-    role: d.role || 'Product / Strategy Intern',
-    contactName: d.contact_name || '',
-    email: explicitEmail,
-    emailStatus: explicitEmail ? 'verified_in_post' : 'unverified',
-    source: 'telegram_post',
-    subject: d.subject || `IIT KGP student — ${d.role || 'Summer 2027 Internship'}`,
-    body: d.body || '',
-    status: 'pending_approval',
-    tgNotified: 0,
-    ts: Date.now()
-  };
-  S.outreachQueue = S.outreachQueue || {};
-  S.outreachQueue[id] = rec;
-  return { ok: true, draft: rec };
+function formatOutreachCard(d){
+  return [d.company+' · '+d.role,d.url||d.source,'To '+(d.email||'No published address. Use the application link.'),d.subject,'',d.body].join('\n')
 }
-
-function formatOutreachCard(d) {
-  return [
-    `✉ Outreach Draft (Pending Approval)`,
-    `Company: ${d.company} — ${d.role}`,
-    `To: ${d.email || '(no email in post — open in app)'} [${d.emailStatus || 'unverified'}]`,
-    `Subject: ${d.subject}`,
-    ``,
-    d.body
-  ].join('\n').slice(0, 3800);
+function approval(d){
+  return 'out_approve:'+d.id+':'+Scout.hash(formatOutreachCard(d))
+}
+function sendable(d){
+  return d && d.status==='pending_approval' && !d.del && d.emailStatus==='published' &&
+    /^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(d.email) && !/[\r\n]/.test(d.subject) && formatOutreachCard(d).length<=3800
+}
+// Reserve once before SMTP. A crash afterwards requires checking Sent manually.
+async function reserve(id){
+  if(IS_DRY || !DATA_TOKEN || !DATA_REPO || process.env.STATE_FILE)return false
+  const r=await fetch(GH_API+'delivery/'+Scout.hash(id)+'.json',{method:'PUT',headers:GH_H,
+    body:JSON.stringify({message:'Reserve reviewed application',content:Buffer.from(JSON.stringify({at:Date.now()})).toString('base64')})})
+  return r.ok
 }
 
 async function processUpdates(S, tgLog, n) {
@@ -192,7 +146,7 @@ async function processUpdates(S, tgLog, n) {
     if (u.callback_query) {
       const cb = u.callback_query;
       const fromChat = String(cb.message && cb.message.chat && cb.message.chat.id || '');
-      if (TELEGRAM_CHAT_ID && fromChat !== String(TELEGRAM_CHAT_ID)) {
+      if (!TELEGRAM_CHAT_ID || fromChat !== TELEGRAM_CHAT_ID || String(cb.from?.id)!==fromChat || cb.message?.chat?.type!=='private') {
         await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: 'Unauthorized chat.' });
         continue;
       }
@@ -200,25 +154,24 @@ async function processUpdates(S, tgLog, n) {
       if (data.startsWith('out_approve:')) {
         const id = data.split(':')[1];
         const d = S.outreachQueue && S.outreachQueue[id];
-        if (!d) {
-          await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: 'Draft not found.' });
+        if (!sendable(d) || data!==approval(d) || !SMTP_USER || !SMTP_PASS || !await reserve(id)) {
+          await tgCall('answerCallbackQuery',{callback_query_id:cb.id,text:'Not sent. Check draft, settings and Sent before retrying.'});
         } else {
-          const mailRes = await sendEmailViaSmtp(d);
-          d.status = mailRes.sent ? 'sent' : 'approved';
-          d.ts = Date.now();
-          if (mailRes.sent) {
-            S.sent = S.sent || [];
-            S.sent.push({ id: 's' + Date.now(), cid: 'c-' + id, tpl: 'scout', d: n.date, ts: Date.now() });
+          try {
+            const result=await sendEmailViaSmtp(d);
+            d.status=result.sent?'sent':'check_delivery';
+          } catch { d.status='check_delivery'; }
+          d.ts=Date.now();stateDirty=true;
+          if(d.status==='sent'){
+            S.sent=S.sent||[]; S.sent.push({id:'sent-'+id,cid:'c-'+id,tpl:'scout',d:n.date,ts:d.ts});
           }
-          stateDirty = true;
-          const note = mailRes.sent ? `✓ Sent to ${d.email} via Gmail SMTP.` : `✓ Marked approved in VIKRAM (${mailRes.reason} — open Outreach tab to send in 1 tap).`;
-          await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: mailRes.sent ? 'Sent!' : 'Approved!' });
-          await tgCall('sendMessage', { chat_id: fromChat, text: note });
+          await tgCall('answerCallbackQuery',{callback_query_id:cb.id,text:'Reviewed'});
+          await tgCall('sendMessage',{chat_id:fromChat,text:d.status==='sent'?'SMTP accepted the message to '+d.email:'Delivery uncertain. Check Sent. No automatic retry.'});
         }
       } else if (data.startsWith('out_skip:')) {
         const id = data.split(':')[1];
         const d = S.outreachQueue && S.outreachQueue[id];
-        if (d) { d.status = 'skipped'; d.ts = Date.now(); stateDirty = true; }
+        if (d && d.status==='pending_approval') { d.status = 'skipped'; d.ts = Date.now(); stateDirty = true; }
         await tgCall('answerCallbackQuery', { callback_query_id: cb.id, text: 'Skipped draft.' });
         await tgCall('sendMessage', { chat_id: fromChat, text: `Skipped outreach draft${d ? ' for ' + d.company : ''}.` });
       } else if (data.startsWith('rem_done:')) {
@@ -252,71 +205,23 @@ async function processUpdates(S, tgLog, n) {
     const chatId = String(msg.chat.id);
     const text = msg.text.trim();
 
-    if (/^\/start\b/i.test(text)) {
-      console.log(`Detected TELEGRAM_CHAT_ID: ${chatId} (user: @${(msg.from && msg.from.username) || 'unknown'})`);
-      if (!TELEGRAM_CHAT_ID) { tgLog.chatId = chatId; activeChatId = chatId; logDirty = true; }
-      if (TELEGRAM_CHAT_ID && chatId !== String(TELEGRAM_CHAT_ID)) continue;
-      await tgCall('sendMessage', {
-        chat_id: chatId,
-        text: [
-          `Namaste Aryan. @Vikram_sage_bot is live (chat_id: ${chatId}).`,
-          ``,
-          `Reply naturally any time:`,
-          `• "push study block to 8pm"`,
-          `• "remind me tomorrow 11am to submit form"`,
-          `• "rebalance my CS229 track"`,
-          `• "paste job post: <LinkedIn/X hiring post>"`
-        ].join('\n')
-      });
-      continue;
-    }
-
-    if (TELEGRAM_CHAT_ID && chatId !== String(TELEGRAM_CHAT_ID)) {
-      console.log(`Ignored message from unauthorized chat_id ${chatId}`);
-      continue;
-    }
-    if (!activeChatId) { activeChatId = chatId; tgLog.chatId = chatId; logDirty = true; }
-
-    // Direct pasted job post handler
-    if (/^(?:paste\s+job\s+post|job\s+post|hiring\s+post)\s*:/i.test(text)) {
-      const postBody = text.replace(/^(?:paste\s+job\s+post|job\s+post|hiring\s+post)\s*:\s*/i, '');
-      const dr = await draftFromPastedPost(postBody, S, n.date);
-      if (!dr.ok) {
-        await tgCall('sendMessage', { chat_id: chatId, text: `⚠ ${dr.error}` });
-      } else {
-        dr.draft.tgNotified = Date.now();
-        stateDirty = true;
-        await tgCall('sendMessage', {
-          chat_id: chatId,
-          text: formatOutreachCard(dr.draft),
-          reply_markup: {
-            inline_keyboard: [[
-              { text: 'Approve & Send', callback_data: `out_approve:${dr.draft.id}` },
-              { text: 'Skip', callback_data: `out_skip:${dr.draft.id}` }
-            ]]
-          }
-        });
-      }
-      continue;
-    }
-
-    // Natural-language assistant via Groq tool calling
-    if (!GROQ_API_KEY) {
-      await tgCall('sendMessage', { chat_id: chatId, text: 'Set GROQ_API_KEY in environment secrets to enable natural-language tool calls.' });
-      continue;
-    }
+    if (!TELEGRAM_CHAT_ID || chatId!==TELEGRAM_CHAT_ID || msg.chat.type!=='private' || String(msg.from?.id)!==chatId)continue;
+    const accounts=['Groq','OpenAI','Gemini'].map(provider=>({provider,key:process.env[provider.toUpperCase()+'_API_KEY']})).filter(a=>a.key);
+    const command=/^\/start\b/i.test(text)?'plan':text;
+    const messages=[...(tgLog.history||[]),{role:'user',content:command}];
     try {
       const turn = await CP.runAssistantTurn({
-        apiKey: GROQ_API_KEY,
+        accounts,
         model: 'openai/gpt-oss-20b',
-        messages: [{ role: 'user', content: text }],
+        messages,
         env: { S, C, today: n.date, hmNow: n.hm, nowMins: n.mins }
       });
+      tgLog.history=[...messages,{role:'assistant',content:turn.reply}].slice(-6);
       if (turn.mutated) stateDirty = true;
       const badgeLine = (turn.badges && turn.badges.length) ? `\n\n${turn.badges.join(' · ')}` : '';
       await tgCall('sendMessage', { chat_id: chatId, text: (turn.reply + badgeLine).slice(0, 4000) });
     } catch (e) {
-      await tgCall('sendMessage', { chat_id: chatId, text: `Assistant error: ${e.message}` });
+      await tgCall('sendMessage', { chat_id: chatId, text: 'Could not finish. Try /plan or a timed reminder. Check Today before retrying.' });
     }
   }
 
@@ -332,18 +237,8 @@ async function sendProactivePushes(S, tgLog, n, chatId) {
   const blocks = C.blocksOf(S.settings, n.date);
   const wakeMins = C.wakeOf(blocks);
   if (n.mins >= wakeMins && n.mins <= wakeMins + 240 && tgLog.morningDate !== n.date) {
-    const q = T.todayStudyQueue(S, n.date);
-    const rems = T.listReminders(S, n.date, n.mins, false).filter(r => r.dueDate <= n.date);
-    const pendingOut = T.listOutreachQueue(S, 'pending_approval').length;
-    const lines = [
-      `☀ Morning plan · ${n.date} (${C.SCHEDULES[C.dayTypeOf(S.settings, n.date)].name.split(' (')[0]})`,
-      ``,
-      q.queue.length ? `Study blocks today:\n` + q.queue.map(x => `• [${x.shortTrack}] ${x.title} (${x.estMins}m)`).join('\n') : `• All active track items caught up.`,
-      q.overdueCount ? '\nReply "rebalance week" for a fresh schedule.' : '',
-      rems.length ? `\nReminders today:\n` + rems.map(r => `• ${r.dueTime} — ${r.text}`).join('\n') : '',
-      pendingOut ? `\n✉ ${pendingOut} internship outreach draft(s) waiting approval.` : ''
-    ].filter(Boolean).join('\n');
-    await tgCall('sendMessage', { chat_id: chatId, text: lines });
+    const plan=require('../js/assistant.js').local('plan',{S,C,today:n.date,hmNow:n.hm,nowMins:n.mins},T);
+    await tgCall('sendMessage',{chat_id:chatId,text:plan.reply});
     tgLog.morningDate = n.date;
     logDirty = true;
   }
@@ -389,10 +284,10 @@ async function sendProactivePushes(S, tgLog, n, chatId) {
   for (const d of unnotifiedDrafts) {
     await tgCall('sendMessage', {
       chat_id: chatId,
-      text: formatOutreachCard(d),
+      text: formatOutreachCard(d).slice(0,3800), disable_web_page_preview:true,
       reply_markup: {
         inline_keyboard: [[
-          { text: 'Approve & Send', callback_data: `out_approve:${d.id}` },
+          ...(sendable(d)&&SMTP_USER&&SMTP_PASS?[{text:'Approve & send',callback_data:approval(d)}]:[]),
           { text: 'Skip', callback_data: `out_skip:${d.id}` }
         ]]
       }
@@ -406,9 +301,10 @@ async function sendProactivePushes(S, tgLog, n, chatId) {
 }
 
 async function runCycle() {
-  if (!TELEGRAM_BOT_TOKEN) {
-    console.log('TELEGRAM_BOT_TOKEN not set — skipping Telegram cycle.');
-    return;
+  if (!process.env.STATE_FILE){
+    if(!DATA_TOKEN || !DATA_REPO)throw Error('Missing private sync configuration');
+    const repo=await fetch('https://api.github.com/repos/'+DATA_REPO,{headers:GH_H});
+    if(!repo.ok || !(await repo.json()).private)throw Error('Private sync repository unavailable');
   }
   const n = nowIST();
   if (IS_DRY) {
@@ -418,24 +314,29 @@ async function runCycle() {
   const stObj = await loadRemoteOrLocal('state.json', defaultState(n.date));
   const S = stObj.json || defaultState(n.date);
   T.ensureContainers(S);
+  C.setPlan(S.settings.seasonPlan);
   T.ensureSeedTracks(S, n.date);
 
   const logObj = await loadRemoteOrLocal('tg-log.json', { offset: 0, chatId: TELEGRAM_CHAT_ID || '' });
   const tgLog = logObj.json || { offset: 0, chatId: TELEGRAM_CHAT_ID || '' };
 
+  const scanned=IS_DRY?false:await Scout.scan(S);
+  if(!TELEGRAM_BOT_TOKEN||!/^\d+$/.test(TELEGRAM_CHAT_ID||'')){
+    if(scanned)await saveRemoteOrLocal('state.json',S,stObj.sha,stObj.remote,'Update hiring alerts');
+    return;
+  }
   const uRes = await processUpdates(S, tgLog, n);
   const pRes = await sendProactivePushes(S, tgLog, n, uRes.chatId);
 
-  if (uRes.stateDirty || pRes.stateDirty) {
+  if (scanned || uRes.stateDirty || pRes.stateDirty) {
     await saveRemoteOrLocal('state.json', S, stObj.sha, stObj.remote, 'vikram telegram state update');
   }
   if (uRes.logDirty || pRes.logDirty) {
     await saveRemoteOrLocal('tg-log.json', tgLog, logObj.sha, logObj.remote, 'vikram telegram offset');
   }
-  console.log(`[${n.date} ${n.hm} IST] Telegram cycle ok (chat_id: ${uRes.chatId || 'awaiting /start'}, dirty: ${uRes.stateDirty || pRes.stateDirty})`);
 }
-
-(async () => {
+module.exports={sendProactivePushes,processUpdates,sendable,approval,runCycle};
+if(require.main===module)(async () => {
   if (IS_DAEMON) {
     console.log('Starting VIKRAM Telegram daemon (@Vikram_sage_bot)…');
     while (true) {
@@ -446,6 +347,6 @@ async function runCycle() {
     await runCycle();
   }
 })().catch(e => {
-  console.error('Telegram assistant failed:', e.message);
+  console.error('Private worker failed. Check Telegram, private data access and source settings.');
   process.exit(1);
 });

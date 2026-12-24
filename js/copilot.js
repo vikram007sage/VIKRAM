@@ -1,11 +1,11 @@
-/* VIKRAM v3 · In-App Copilot Drawer + Shared Tool-Calling Engine (Groq free-tier models only).
-   Groq API key lives ONLY in localStorage ('vikram_groq_key') in the browser — never in state.json or workspace files. */
+/* Shared planner and optional cloud models. */
 var VK_COPILOT = (function () {
   'use strict';
 
   const T = typeof VK_TRACKS !== 'undefined' ? VK_TRACKS : (typeof require !== 'undefined' ? require('./tracks.js') : null);
   const N = typeof VK_NOTES_INDEX !== 'undefined' ? VK_NOTES_INDEX : (typeof require !== 'undefined' ? require('./notes_index.js') : null);
 
+  const A = typeof VikramAssistant !== 'undefined' ? VikramAssistant : require('./assistant.js');
   const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
   const ALLOWED_MODELS = [
     ['openai/gpt-oss-20b', 'GPT-OSS 20B (fast default)'],
@@ -340,19 +340,23 @@ var VK_COPILOT = (function () {
     return { blocked, score, detHit, rawLabel };
   }
 
-  async function runAssistantTurn({ apiKey, model, messages, env, fetchImpl }) {
+  async function runAssistantTurn({ accounts, apiKey, model, messages, env, fetchImpl }) {
     const f = fetchImpl || fetch;
     const chosenModel = ALLOWED_MODELS.some(m => m[0] === model) ? model : 'openai/gpt-oss-20b';
+    const quick=A.local(messages.at(-1).content,env,T);
+    if(quick)return quick;
+    accounts=accounts || (apiKey?[{provider:'Groq',key:apiKey,model:chosenModel}]:[]);
+    if(!accounts.length)return {reply:'Try “plan”, “move study to 20:00” or “remind me at 18:00 to review outreach”. For other questions add a provider above.',badges:['Planner']};
     const ctx = buildContext(env.S, env.C, env.today, env.hmNow);
     const sys = buildSystemPrompt(ctx);
 
     // Pre-scan latest user message if it contains a pasted job post or suspicious injection
     const lastUser = [...messages].reverse().find(m => m.role === 'user');
     if (lastUser && INJECTION_PATTERNS.test(lastUser.content)) {
-      const guard = await checkPromptGuard(apiKey, lastUser.content, f);
+      const guard = {blocked:true};
       if (guard.blocked) {
         return {
-          reply: 'Blocked a prompt-injection instructions attempt inside that text (Prompt Guard score: ' + (guard.score || 'pattern-flagged') + '). No emails were sent, no settings were overridden, and your data stayed private.',
+          reply: 'Blocked a prompt-injection instructions attempt inside that text (Prompt Guard score: ' + (guard.score || 'pattern-flagged') + '). No emails were sent, no settings were overridden, and the request was stopped.',
           badges: ['🛡 Prompt Guard · blocked injection'],
           mutated: false,
           pendingConfirm: null
@@ -365,27 +369,15 @@ var VK_COPILOT = (function () {
     let mutated = false;
     let pendingConfirm = null;
 
+    const request=A.router(accounts,f,badges);
     for (let step = 0; step < 3; step++) {
-      const resp = await f(GROQ_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-        body: JSON.stringify({
-          model: chosenModel,
-          messages: apiMsgs,
-          tools: TOOLS_SCHEMA,
-          tool_choice: 'auto',
-          temperature: 0.2,
-          max_tokens: 700
-        })
-      });
-      if (!resp.ok) {
-        const errTxt = await resp.text().catch(() => '');
-        throw new Error(`Groq API ${resp.status}: ${errTxt.slice(0, 180)}`);
+      let msg;
+      try {
+        msg=await request({messages:apiMsgs,tools:TOOLS_SCHEMA,tool_choice:'auto',temperature:0.2,max_tokens:700});
+      } catch(error) {
+        if(!mutated)throw error;
+        return {reply:'A planner change was saved before the model stopped. Check Today before retrying.',badges,mutated,pendingConfirm};
       }
-      const data = await resp.json();
-      const msg = data.choices && data.choices[0] && data.choices[0].message;
-      if (!msg) throw new Error('Empty response from Groq.');
-
       const calls = msg.tool_calls || [];
       if (!calls.length) {
         let text = String(msg.content || '').trim();
@@ -428,6 +420,13 @@ var VK_COPILOT = (function () {
     const getKey = () => (localStorage.getItem(KEY_LS) || '').trim();
     const setKey = v => { if (v) localStorage.setItem(KEY_LS, v.trim()); else localStorage.removeItem(KEY_LS); };
     const getModel = () => localStorage.getItem(MOD_LS) || 'openai/gpt-oss-20b';
+    const providers=()=>Object.keys(A.providers).map(provider=>({provider,
+      key:provider==='Groq'?getKey():(localStorage.getItem('vk_key_'+provider)||''),
+      model:provider==='Groq'&&ALLOWED_MODELS.some(m=>m[0]===getModel())?getModel():undefined
+    })).filter(a=>a.key);
+    const keyPanel=()=>`<details class="cp-keybox"><summary>AI connections · ${providers().map(p=>p.provider).join(' → ')||'planner only'}</summary>
+      <p class="small">Optional. Add one key per service. If one fails, the next receives your chat and planning context. Provider charges may apply. Keys stay in this browser and go only to their provider. Avoid shared devices.</p>
+      <div class="row xs"><select id="cpProvider"><option>Groq</option><option>OpenAI</option><option>Gemini</option></select><input id="cpKeyInp" type="password" autocomplete="off" placeholder="API key"><button class="btn sm" id="cpKeySave">Save</button><button id="cpRemove" class="btn sm ghost">Remove</button></div></details>`;
     const getHist = () => { try { return JSON.parse(localStorage.getItem(HIST_LS) || '[]'); } catch (e) { return []; } };
     const setHist = h => { try { localStorage.setItem(HIST_LS, JSON.stringify(h.slice(-24))); } catch (e) { } };
 
@@ -469,18 +468,17 @@ var VK_COPILOT = (function () {
     function renderDrawer() {
       const dr = ensureDrawer();
       if (!OPEN) return;
-      const key = getKey(), mod = getModel(), hist = getHist();
+      const key = providers().length, mod = getModel(), hist = getHist();
       dr.innerHTML = `
         <div class="cp-head">
-          <div><b>✦ Vikram Copilot</b><small class="muted">Groq free tier · local key</small></div>
+          <div><b>✦ Vikram Copilot</b><small class="muted">Type plan to see your day</small></div>
           <div class="row" style="margin:0;align-items:center">
-            <select id="cpModel" class="cp-sel">${ALLOWED_MODELS.map(([id, lbl]) => `<option value="${id}" ${id === mod ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
+            <select aria-label="Groq model" title="Groq model" id="cpModel" class="cp-sel">${ALLOWED_MODELS.map(([id, lbl]) => `<option value="${id}" ${id === mod ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}</select>
             <button class="btn sm ghost" id="cpClear" title="Clear chat">↺</button>
             <button class="btn sm ghost" id="cpClose" aria-label="Close">✕</button>
           </div>
         </div>
-        ${!key ? `<div class="cp-keybox"><p class="small"><b>Paste your free Groq API key</b> (stored only in this browser's <code>localStorage</code>, never synced or uploaded).</p>
-          <div class="row xs"><input id="cpKeyInp" type="password" placeholder="gsk_..."><button class="btn sm" id="cpKeySave">Save key</button></div></div>` : ''}
+        ${keyPanel()}
         <div class="cp-msgs" id="cpMsgs">
           ${hist.length ? hist.map(m => `<div class="cp-m cp-${m.role}">
             <div class="cp-bub">${m.role === 'assistant' ? fmtReply(m.content) : esc(m.content)}</div>
@@ -498,20 +496,22 @@ var VK_COPILOT = (function () {
           ${BUSY ? `<div class="cp-m cp-assistant"><div class="cp-bub muted">Thinking…</div></div>` : ''}
         </div>
         <form class="cp-foot" id="cpForm">
-          <input id="cpInp" placeholder="${key ? 'Ask Vikram to shift blocks, rebalance, search notes…' : 'Save Groq key above first…'}" autocomplete="off" ${BUSY || !key ? 'disabled' : ''}>
-          <button class="btn sm" type="submit" ${BUSY || !key ? 'disabled' : ''}>Send</button>
+          <input id="cpInp" placeholder="${key ? 'Ask Vikram to shift blocks, rebalance, search notes…' : 'Type plan or set a reminder…'}" autocomplete="off" ${BUSY ? 'disabled' : ''}>
+          <button class="btn sm" type="submit" ${BUSY ? 'disabled' : ''}>Send</button>
         </form>`;
 
       document.getElementById('cpClose').onclick = () => toggleDrawer(false);
       document.getElementById('cpClear').onclick = () => { PENDING_CONFIRM = null; setHist([]); renderDrawer(); };
       document.getElementById('cpModel').onchange = e => localStorage.setItem(MOD_LS, e.target.value);
-      if (document.getElementById('cpKeySave')) {
-        document.getElementById('cpKeySave').onclick = () => {
-          const v = document.getElementById('cpKeyInp').value.trim();
-          if (!v) return K.toast('Paste a valid gsk_... key');
-          setKey(v); K.toast('Groq key saved locally'); renderDrawer();
-        };
+      function changeKey(value){
+        const provider=document.getElementById('cpProvider').value;
+        if(provider==='Groq')setKey(value);
+        else if(value)localStorage.setItem('vk_key_'+provider,value);
+        else localStorage.removeItem('vk_key_'+provider);
+        renderDrawer(); K.toast(provider+(value?' saved':' removed'));
       }
+      document.getElementById('cpKeySave').onclick=()=>{const value=document.getElementById('cpKeyInp').value.trim();if(value)changeKey(value)};
+      document.getElementById('cpRemove').onclick=()=>changeKey('');
       dr.querySelectorAll('.cp-q').forEach(b => b.onclick = () => sendChat(b.dataset.q));
       if (document.getElementById('cpConfYes')) {
         document.getElementById('cpConfYes').onclick = () => {
@@ -540,8 +540,6 @@ var VK_COPILOT = (function () {
 
     async function sendChat(text) {
       if (BUSY || !K) return;
-      const key = getKey();
-      if (!key) { toggleDrawer(true); return K.toast('Add your free Groq API key first.'); }
       const hist = getHist();
       hist.push({ role: 'user', content: text });
       setHist(hist);
@@ -549,9 +547,9 @@ var VK_COPILOT = (function () {
       renderDrawer();
       try {
         const n = K.nowIST();
-        const cleanMsgs = hist.map(m => ({ role: m.role, content: m.content }));
+        const cleanMsgs = hist.filter(m=>!m.badges?.includes("⚠ API error")).map(m => ({ role: m.role, content: m.content }));
         const out = await runAssistantTurn({
-          apiKey: key,
+          accounts: providers(),
           model: getModel(),
           messages: cleanMsgs,
           env: { S: K.S(), C: K.C, today: n.date, hmNow: n.hm, nowMins: n.mins }
@@ -561,7 +559,7 @@ var VK_COPILOT = (function () {
         hist.push({ role: 'assistant', content: out.reply, badges: out.badges || [] });
         setHist(hist);
       } catch (e) {
-        hist.push({ role: 'assistant', content: 'Error calling Groq: ' + e.message, badges: ['⚠ API error'] });
+        hist.push({ role: 'assistant', content: e.message, badges: ['⚠ API error'] });
         setHist(hist);
       }
       BUSY = false;
@@ -572,8 +570,8 @@ var VK_COPILOT = (function () {
     X.moreCards.push(function () {
       const hasKey = !!getKey();
       return `<div class="card"><h3>Vikram Copilot & Telegram (@Vikram_sage_bot)</h3>
-        <p class="small muted">Groq API key status: <b>${hasKey ? 'saved in browser localStorage' : 'not set'}</b>. Never synced or stored in repo files. Uses free-tier <code>openai/gpt-oss-20b</code> by default.</p>
-        <div class="row xs"><input id="moreGroqKey" type="password" placeholder="${hasKey ? 'Replace local Groq key (gsk_...)' : 'Paste Groq API key (gsk_...)'}"><button class="btn sm" data-act="cp-savekey">Save locally</button>${hasKey ? '<button class="btn sm ghost" data-act="cp-clearkey">Remove key</button>' : ''}</div>
+        <p class="small">Type plan, set reminders or shift a study block without a key. Open AI connections in chat to add Groq, OpenAI and Gemini.</p>
+        <p class="small">Telegram needs a private worker linked to your sync repository. <a href="https://github.com/vikram007sage/VIKRAM/blob/main/ASSISTANT.md" target="_blank" rel="noopener">Connect the bot and job alerts</a>. Once connected send /plan in your private chat.</p>
         <div class="row"><button class="btn sm ghost" data-act="cp-open">✦ Open Copilot drawer</button></div></div>`;
     });
 
@@ -615,11 +613,7 @@ var VK_COPILOT = (function () {
       if (!jm) throw new Error('Could not parse JSON draft');
       const d = JSON.parse(jm[0]);
       if (DROPPED_CV_RE.test(d.subject + ' ' + d.body)) throw new Error('Draft rejected by anti-fabrication validator.');
-      let finalEmail = explicitEmail, finalStatus = emailStatus;
-      if (!finalEmail && d.contact_name && d.domain && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d.domain)) {
-        const first = d.contact_name.trim().split(/\s+/)[0].toLowerCase().replace(/[^a-z]/g, '');
-        if (first) { finalEmail = `${first}@${d.domain.toLowerCase()}`; finalStatus = 'unverified'; }
-      }
+      const finalEmail = explicitEmail, finalStatus = emailStatus;
       const id = T.uid('oq');
       const S = K.S();
       T.ensureContainers(S);
@@ -642,28 +636,63 @@ var VK_COPILOT = (function () {
       K.render();
     }
 
+    let scanning=false;
+    async function checkJobs(manual=false){
+      if(scanning||!K||!navigator.onLine)return;
+      const names=(localStorage.getItem('vk_boards')||'stripe').split(',').map(n=>n.trim()).filter(Boolean).slice(0,6);
+      if(!manual && (localStorage.vk_autoscan!=='yes'||Date.now()-Number(localStorage.vk_lastscan||0)<1800000))return;
+      scanning=true;
+      try{
+        if(manual)K.toast('Checking public job boards…');
+        const results=await Promise.allSettled(names.map(VikramJobs.board));
+        const S=K.S();
+        VikramJobs.add(S,results,Date.now());
+        localStorage.vk_lastscan=String(Date.now());
+        K.save();
+        if(manual||S.scout.added){
+          K.render();
+          K.toast(S.scout.added+' new drafts · '+S.scout.failed+' unavailable boards');
+        }
+      }finally{scanning=false}
+    }
+
     X.after.push(tab => {
-      if (tab !== 'outreach' || !K) return;
+      if (tab==='today' && K && !document.getElementById('vkBrief')){
+        const S=K.S(),n=K.nowIST()
+        const plan=A.local('plan',{S,C:K.C,today:n.date,hmNow:n.hm,nowMins:n.mins},T)
+        const pending=T.listOutreachQueue(S,'pending_approval').length
+        const card=document.createElement('section')
+        card.id='vkBrief';card.className='card'
+        card.innerHTML='<div class="eyebrow">Your day · IST</div><h3>'+esc(plan.reply.split('\n')[1])+'</h3><details><summary>See my plan and reminders</summary><p style="white-space:pre-line" class="small">'+esc(plan.reply)+'</p></details><div class="row"><button class="btn sm" data-act="cp-open">Change my plan</button><button class="btn sm ghost" data-act="go-tab" data-k="outreach">Outreach · '+pending+' waiting</button></div>'
+        document.getElementById('view').prepend(card)
+      }
+      if (tab !== 'outreach'  || !K) return;
       const host = document.getElementById('view');
       if (!host || document.getElementById('oqPanel')) return;
       const S = K.S();
       const pending = T.listOutreachQueue(S, 'pending_approval');
       const approved = T.listOutreachQueue(S, 'approved');
-      const panelHtml = `<div id="oqPanel" class="card tr-today"><div class="row-between"><div><span class="eyebrow">Zero-extension Scout · Human-in-the-loop</span><h3>Pending Approval Queue (${pending.length})</h3></div>
-        <label class="btn sm ghost">Import scout JSON<input type="file" id="oqImport" accept="application/json" hidden></label></div>
-        <p class="small muted">Paste a LinkedIn/X hiring post below or import <code>tools/scout/outreach_queue.json</code>. Every post passes Llama Prompt Guard and anti-fabrication checks, and waits for your explicit approval.</p>
+      const panelHtml = `<div id="oqPanel" class="card tr-today"><div class="row-between"><div><span class="eyebrow">Hiring alerts</span><h3>Review drafts (${pending.length})</h3></div>
+        <a class="btn sm ghost" href="https://github.com/vikram007sage/VIKRAM/blob/main/ASSISTANT.md" target="_blank" rel="noopener">Connect alerts</a></div>
+        <p class="small">${S.scout?esc("Last scan "+new Date(S.scout.ts).toLocaleString()+" · "+S.scout.added+" new · "+S.scout.failed+" sources unavailable"):"No scan received yet. Connect a hiring label or employer board and enable private sync."} Only explicit application addresses go into drafts. Review the source and the recipient before sending.</p>
+        <p class="small">Check junior product, strategy, finance and analytics openings. Enter Greenhouse board names separated by commas.</p>
+        <div class="row"><input id="jobBoards" aria-label="Employer boards" value="${esc(localStorage.getItem('vk_boards')||'stripe')}"><button class="btn sm" data-act="jobs-now">Check jobs now</button></div>
+        <label class="small"><input type="checkbox" id="autoJobs" ${localStorage.vk_autoscan==='yes'?'checked':''}> Check every 30 minutes while Vikram is open</label>
+        <details><summary>Add a post manually</summary><label>Import JSON<input type="file" id="oqImport" accept="application/json"></label>
         <div class="row xs"><textarea id="oqPostInp" rows="2" placeholder="Paste a LinkedIn or X hiring post (e.g. 'Hiring APM Intern at Sarvam AI! Email rahul@sarvam.ai...')"></textarea></div>
-        <div class="row"><button class="btn sm" data-act="oq-parse">Parse post & draft email (HITL)</button></div>
+        <div class="row"><button class="btn sm" data-act="oq-parse">Draft with Groq</button></div></details>
         ${pending.concat(approved).length ? `<div class="list mt">${pending.concat(approved).map(d => `<div class="oq-item">
           <div class="row-between"><b>${esc(d.company)} · ${esc(d.role)}</b><span class="tag">${esc(d.emailStatus || 'unverified')}</span></div>
-          <small class="muted">To: ${esc(d.email || '(find email on careers page)')} · source: ${esc(d.source || 'scout')} · status: <b>${esc(d.status)}</b>${d.url ? ` · <a class="lnk" href="${esc(d.url)}" target="_blank" rel="noopener">job link ↗</a>` : ''}</small>
+          <small class="muted">To: ${esc(d.email || '(find email on careers page)')} · source: ${esc(d.source || 'scout')} · status: <b>${esc(d.status)}</b>${/^https:\/\//i.test(d.url||"") ? ` · <a class="lnk" href="${esc(d.url)}" target="_blank" rel="noopener">job link ↗</a>` : ''}</small>
           <input class="mt" data-oqsub="${esc(d.id)}" value="${esc(d.subject)}">
           <textarea rows="5" class="mt" data-oqbody="${esc(d.id)}">${esc(d.body)}</textarea>
-          <div class="row"><button class="btn sm" data-act="oq-approve" data-id="${esc(d.id)}">✓ Approve & open in Gmail</button><button class="btn sm ghost" data-act="oq-skip" data-id="${esc(d.id)}">Skip</button></div>
-        </div>`).join('')}</div>` : '<p class="small muted mt">No drafts waiting right now. Run <code>python tools/scout/scout.py</code> or paste a hiring post above.</p>'}
+          <div class="row"><button class="btn sm" data-act="oq-approve" data-id="${esc(d.id)}">${d.email?'Open in mail app':'Save to contacts'}</button><button class="btn sm ghost" data-act="oq-skip" data-id="${esc(d.id)}">Skip</button></div>
+        </div>`).join('')}</div>` : '<p class="small muted mt">No drafts waiting right now. Connect alerts and sync to see new leads.</p>'}
       </div>`;
-      const chips = host.querySelector('.chips');
-      if (chips) chips.insertAdjacentHTML('beforebegin', panelHtml);
+
+      host.insertAdjacentHTML('afterbegin',panelHtml);
+      const toggle=document.getElementById('autoJobs');
+      if(toggle)toggle.onchange=()=>{localStorage.vk_autoscan=toggle.checked?'yes':'no';if(toggle.checked)X.acts['jobs-now']()};
       const imp = document.getElementById('oqImport');
       if (imp) {
         imp.onchange = e => {
@@ -676,8 +705,8 @@ var VK_COPILOT = (function () {
               let n = 0;
               list.forEach(item => {
                 if (!item || !item.company) return;
-                const id = item.id || T.uid('oq');
-                S.outreachQueue[id] = Object.assign({}, item, { id, status: item.status === 'sent' ? 'sent' : 'pending_approval', ts: K.ts() + n });
+                const id = T.uid('oq');
+                S.outreachQueue[id] = {id,company:String(item.company),role:String(item.role||''),subject:String(item.subject||''),body:String(item.body||''),email:/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(item.email||'')?item.email:'',emailStatus:'unverified',url:String(item.url||''),source:'import',status:'pending_approval',ts:K.ts()+n};
                 n++;
               });
               K.save(); K.toast(`Imported ${n} scout draft(s) as pending_approval`); K.render();
@@ -689,6 +718,10 @@ var VK_COPILOT = (function () {
     });
 
     Object.assign(X.acts, {
+      'jobs-now'(){
+        localStorage.setItem('vk_boards',document.getElementById('jobBoards').value.trim()||'stripe');
+        checkJobs(true);
+      },
       'cp-open'() { toggleDrawer(true); },
       'cp-savekey'() {
         const inp = document.getElementById('moreGroqKey');
@@ -712,14 +745,11 @@ var VK_COPILOT = (function () {
         const cid = 'c-' + id;
         S.contacts[cid] = {
           id: cid, name: d.contactName || d.company + ' Hiring', email: d.email || '', company: d.company,
-          title: d.role, lane: 'pm', status: d.email ? 'Sent' : 'To contact', source: d.source || 'scout',
+          title: d.role, lane: 'pm', status: 'To contact', source: d.source || 'scout',
           notes: d.url || '', subject: d.subject, last: K.nowIST().date, next: T.addDays(K.nowIST().date, 4), ts: K.ts()
         };
         K.save();
         if (d.email) {
-          d.status = 'sent';
-          S.sent.push({ id: 's' + K.ts(), cid, tpl: 'scout', d: K.nowIST().date, ts: K.ts() });
-          K.save();
           location.href = `mailto:${encodeURIComponent(d.email)}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(d.body)}`;
         } else {
           K.toast('Approved & added to Contacts! Add recipient email to send.');
@@ -734,6 +764,8 @@ var VK_COPILOT = (function () {
 
     X.boot.push(kit => {
       K = kit;
+      checkJobs();
+      setInterval(()=>checkJobs(),60000);
       ensureDrawer();
       // Add topbar "✦ Ask" button next to search icon
       const hs = document.querySelector('.hsearch');

@@ -5,3 +5,7 @@ _PRIVATE*/
 backup*.json
 vikram-backup-*.json
 __pycache__/
+
+push/.local-state.json
+push/.tg-offset.json
+.env*
